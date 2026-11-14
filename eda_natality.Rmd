@@ -92,6 +92,7 @@ df <- df %>%
          rate = preterm / births)
 
 nrow(df)
+head(df)
 ```
 
 67,716 rows, 627 counties x 108 months 
@@ -199,6 +200,7 @@ Most county-months have between 100 and 1000 births. A few large counties go up 
 ggplot(df_ident, aes(x = rate)) + 
   geom_histogram(bins = 50) + 
   labs(title = "preterm rate per county-month")
+summary(df$rate)
 ```
 
 most preterm rates are between 0.07 and 0.15, centered around 0.10. ggplot removed 7,196 rows because their rate is missing.

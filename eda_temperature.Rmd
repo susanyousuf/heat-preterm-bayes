@@ -165,10 +165,10 @@ If heat has an effect it’s too small to see in a plot
 ```{r}
 #| label: model the data 
 
-reg_model <- glm(cbind(preterm, births - preterm) ~ anom_c + factor(month) + factor(year), 
+all_months_model <- glm(cbind(preterm, births - preterm) ~ anom_c + factor(month) + factor(year), 
                  family = binomial, data = merged)
 
-exp(coef(reg_model)["anom_c"])
+exp(coef(all_months_model)["anom_c"])
 ```
 
 Used logistic regression to see if hotter months have more preterm births, controlling for month and year. 
@@ -193,3 +193,44 @@ write_csv(merged, "data/merged_county_month.csv")
 
 Next steps: 
 - Explore summer only next. 
+
+### Next steps: summer-only check 
+```{r}
+#| label: summer only 
+
+summer <- merged %>% filter(month %in% 5:9) 
+ggplot(summer, aes(x = anom_c, y = rate)) + geom_point(alpha = 0.05) + geom_smooth(method = "lm")
+```
+
+In summer the line is still basically flat. 
+Summer temps don't swing as much as winter temperatures
+
+```{r}
+#| label: summer model 
+
+summer_model <- glm(cbind(preterm, births - preterm) ~ anom_c + factor(month) + factor(year), 
+                    family = binomial, data = summer)
+
+exp(coef(summer_model)["anom_c"]) 
+exp(confint.default(summer_model)["anom_c", ])
+```
+So here the odds ratio is 0.998 (95% CI 0.996 to 0.9996) which is under 1 meaning hotter than normal summer months had very slightly lower odds of preterm birth 
+This is opposite of what I'd expect though
+
+```{r}
+#| label: summer model check 
+
+summer_model2 <- glm(cbind(preterm, births - preterm) ~ anom_c + factor(month) + factor(year) + factor(fips), 
+family = binomial, data = summer) 
+
+exp(coef(summer_model2)["anom_c"])
+exp(confint.default(summer_model2)["anom_c", ])
+```
+with county added: summer odds ratio went from 0.998 to 1.001 (CI 0.999 to 1.003)
+The CI includes 1 so in summer after comparing each county to itself 
+there's no clear heat effect. 
+
+### Takeaway 
+- In summer comparing each county to itself in hotter than normal months doesn't clearly have more preterm births --> effect is really small or zero 
+- Next question: earlier studies consider heat effect, our data doesn't show much, what do we think after putting them together?
+- Earlier studies found heat raises the risk a little, once we add our data which is unclear gives us maybe, and maybe not, we update our answer... 
