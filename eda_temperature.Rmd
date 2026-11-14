@@ -49,7 +49,7 @@ temp <- temp %>%
          temp_f = as.numeric(temp_f), 
          temp_f = ifelse(temp_f < -99, NA, temp_f))
 
-
+head(temp)
 ```
 
 NOAA uses -99.99 for missing. 
@@ -132,6 +132,7 @@ merged <- df %>%
   left_join(temp, by = c("fips", "year", "month"))
 
 nrow(merged)
+head(merged)
 ```
 
 
