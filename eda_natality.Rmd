@@ -1,0 +1,300 @@
+---
+title: "natality eda"
+author: "Susan Yousuf"
+date: "2026-11-13"
+output: 
+  html_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(tidyverse)
+```
+
+### natality CDC WONDER data
+```{r}
+#| label: total births data
+tot1 <- read_tsv("data/wonder_total_2016_2018.tsv") 
+tot2 <- read_tsv("data/wonder_total_2019_2021.tsv") 
+tot3 <- read_tsv("data/wonder_total_2022_2024.tsv")
+
+# combine all 3 into one table
+tot <- bind_rows(tot1, tot2, tot3)
+
+tot <- tot %>%
+  filter(!is.na(`County of Residence Code`)) %>%
+  select(county = `County of Residence`, 
+         fips = `County of Residence Code`, 
+         year = Year, 
+         month = `Month Code`, 
+         births = Births) %>%
+  mutate(fips = str_pad(fips, 5, pad = "0")) 
+# added the first 0 back, so 1001 -> 01001 
+```
+after reading in data, R warning: "one or more parsing issues, call problems() on your df" 
+
+```{r}
+#| label: warning check
+problems(tot1) 
+tail(tot1, 30)
+```
+The warning was because of notes at the bottom of each file.
+filter() step removes the footnotes so the data is good. 
+
+```{r}
+class(tot$births)   
+```
+
+says numeric, so none of the total birth counts are suppressed -> would be chr if any were listed "Suppressed"
+
+```{r}
+#| label: loading preterm data
+
+pre1 <- read_tsv("data/wonder_preterm_2016_2018.tsv")
+pre2 <- read_tsv("data/wonder_preterm_2019_2021.tsv")
+pre3 <- read_tsv("data/wonder_preterm_2022_2024.tsv")
+
+pre <- bind_rows(pre1, pre2, pre3) 
+
+pre <- pre %>%
+  filter(!is.na(`County of Residence Code`)) %>%
+  select(fips = `County of Residence Code`, 
+         year = Year, 
+         month = `Month Code`, 
+         preterm = Births) %>%
+  mutate(fips = str_pad(fips, 5, pad = "0"), 
+         preterm_suppr = preterm == 
+           "Suppressed", 
+         preterm = as.numeric(preterm))
+```
+made preterm_suppr flag before turning col into numbers. after as.numeric() the suppressed cells become NA and I don't know them apart from other missing values.
+
+```{r}
+#| label: number of suppressed cells 
+
+sum(pre$preterm_suppr)
+```
+
+7,522 suppressed cells
+
+```{r}
+#| label: join files keeping county-month in tot and adding pteterm count for same county, year, and month
+
+# one row per county per month
+df <- left_join(tot, pre, by = c("fips", "year", "month"))
+
+df <- df %>%
+  mutate(unidentified = str_detect(county, "Unidentified"), 
+         rate = preterm / births)
+
+nrow(df)
+head(df)
+```
+
+67,716 rows, 627 counties x 108 months 
+
+```{r}
+#| label: check preterm filter
+
+sum(df$preterm > df$births, na.rm = T)
+
+max(df$rate, na.rm = T) 
+```
+
+preterm average is 0 and preterm max is 0.311. should never be larger than total births. rate would be 1 if filter failed (equaling total births)
+
+```{r}
+#| label: suppressed data 
+
+sum(df$preterm_suppr)
+
+mean(df$preterm_suppr)
+
+```
+
+7,522 rows are suppressed about 11% of the data. This is an ok range.
+
+```{r}
+#| label: county suppressed 
+
+df %>% 
+  filter(preterm_suppr == T) %>% 
+  count(county, sort = T)
+```
+
+281 counties have at least one suppressed month. Smaller counties have the most, plus the Unidentified groups in small states (Unidentified Counties, RI). 
+
+```{r}
+#| label: unidentified counties births
+
+df %>%
+  group_by(unidentified) %>%
+  summarise(births = sum(births)) %>%
+  mutate(pct = births / sum(births)) 
+```
+
+20% of births are in unidentified counties 
+All counties under 100,000 people are grouped into one row per state, so I can't match them to one county's temp..
+
+```{r}
+#| label: check more missing 
+
+summary(df) 
+colSums(is.na(df))
+
+```
+
+checked number of missing values in each column. 
+only preterm and rate having missing values. 
+preterm is missing in 7,522 cells. 
+rate is preterm / births so if births is 0 and preterm is 0, 0 / 0 gives NaN and counts as missing. the min births is 0, so there are some rows with 0 births. 
+
+```{r}
+#| label: county preterm rate
+
+sum(df$preterm, na.rm = T) / sum(df$births)
+```
+
+overall rate is 0.1003 ~10%. Matching the US preterm rate above. I think the number is low because the suppressed cells count in births but not in preterm.
+
+```{r}
+#| label: county month
+
+n_distinct(df$fips) 
+months_per_county <- df %>% count(fips) 
+table(months_per_county$n) 
+
+```
+627 counties, all have 108 months (9 yrs x 12)
+No gaps which is good because I want to model each county to itself over time! 
+
+### data viz 
+
+```{r}
+#| label: clean up 
+
+df_ident <- df %>% filter(unidentified == F)
+```
+
+leaving out unidentified counties since they aren't "real" counties 
+
+```{r}
+#| label: births per county-month
+
+ggplot(df_ident, aes(x = births)) + 
+  geom_histogram(bins = 50)  + 
+  scale_x_log10() + 
+  labs(titel = "births per county-month log scale")
+```
+
+plotted in log scale because a few counties are really large compared to the smaller counties
+Most county-months have between 100 and 1000 births. A few large counties go up to 11,000 births. 
+
+```{r}
+#| label: preterm rate per county-month
+
+ggplot(df_ident, aes(x = rate)) + 
+  geom_histogram(bins = 50) + 
+  labs(title = "preterm rate per county-month")
+summary(df$rate)
+```
+
+most preterm rates are between 0.07 and 0.15, centered around 0.10. ggplot removed 7,196 rows because their rate is missing.
+These are the suppressed cells.
+
+```{r}
+#| label: rate by month and year 
+
+monthly <- df %>% 
+  group_by(year, month) %>% 
+  summarise(rate = sum(preterm, na.rm = T) / sum(births))
+
+ggplot(monthly, aes(x = month, y = rate, color = factor(year))) + 
+  geom_line() + 
+  labs(title = "US preterm rate by month and year")
+```
+
+rate is low in Sept almost every year. Later years have higher rates than earlier years. 
+So we should include month and year in our modeling. 
+
+```{r}
+#| label: rate versus births 
+
+ggplot(df_ident, aes(x = births, y = rate)) + 
+  geom_point(alpha = 0.15) + 
+  scale_x_log10() + 
+  labs(title = "preterm rate vs births") 
+
+```
+
+funnel plot - small county-months have noisier rates. Smaller counties have more spread out rates. 
+Bottom left edge is cut off because of suppressed cells. 
+
+### In summary 
+What I see: 
+- Every county has all 108 months 
+- Total births are *never* suppressed
+- About 11% of preterm counts are suppressed (these are in smaller counties) 
+- About 20% of births are in "Unidentified Counties" 
+- Preterm rate changes by month and by year 
+
+### Follow-up questions...
+- What % of births are in the suppressed cells 
+- Which county has rows of 0 births 
+- How much suppression goes up when I split the data more
+
+```{r}
+#| label: births in suppressed county-months
+
+sum(df$births[df$preterm_suppr]) / sum(df$births)
+```
+
+only 0.0231, ~2.3% of births are in county-months with suppressed preterm counts. This is really small so suppression is a small problem!
+
+
+```{r}
+#| label: county rows with 0 births 
+
+df %>% filter(births == 0) %>% 
+  count(county, year)
+```
+
+all 108 rows are "Unidentified Counties, CT." Connecticut has no counties under 100,000 people, so this group is always empty
+
+```{r}
+#| label: drop empty CT
+
+df <- df %>% filter(county != "Unidentified Counties, CT")
+nrow(df)
+```
+
+so now 67,608 rows are in the df, dropped 108 empty CT rows.  
+
+
+```{r}
+#| label: save births df
+
+write_csv(df, "data/births_county_month.csv")   # save the cleaned births data
+```
+
+### Takeaway
+
+Data is good to move forward with. 
+How to handle hidden numbers: 
+Since some county-months have hidden preterm counts and just say "Suppressed" and we know that the real number is somewhere between 1 and 9. We could potentially: 
+
+- Rerun with the counts set to 1, then to 9 
+First we'd act like every hidden count is 1, the lowest it could be, and then run the model 
+Then we'd act like every hidden count is 9, the highest is could be and run the model again. 
+Comparing the two results. 
+So if the heat effect is the same both times, the hidden numbers don't matter. If it changes a lot, then the hidden numbers matter. 
+
+- Model suppressed counts as "between 1 and 9" in JAGS 
+Let the model find the likely value from everything else it knows about that county and month. 
+Giving the model "unknown but within a range, somewhere from 1 to 9"
+
+Since we're only dealing with 2.3% of births in suppressed cells I think we should start with the first and then do the second if the results are very different. 
