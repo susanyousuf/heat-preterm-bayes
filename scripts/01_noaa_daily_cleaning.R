@@ -456,7 +456,7 @@ annual_validation %>%
 # clean and validate all years (1991-2024)
 
 # create a folder for the cleaned daily data
-dir.create("data/noaa_daily_clean", recursive = TRUE, showWarnings = FALSE)
+dir.create("data/processed/noaa_daily_clean", recursive = TRUE, showWarnings = FALSE)
 
 # set the years and start a list for the validation results
 years <- 1991:2024
@@ -499,7 +499,7 @@ if (isTRUE(check$checks_passed)) {
   # save as Parquet to keep files small and easy to load with Arrow
   arrow::write_parquet(
     post_clean,
-    paste0("data/noaa_daily_clean/daily_", year, ".parquet"))
+    paste0("data/processed/noaa_daily_clean/daily_", year, ".parquet"))
   message(year, " complete")
 } else {
   message(year, " needs further review")}}
@@ -545,7 +545,7 @@ annual_validation %>%
 # all 3,107 counties have complete daily coverage over the 34 years
 # no missing temperatures, -999.99 values or Tmax below Tmin
 # make sure we saved a Parquet file for every year
-saved_files <- list.files("data/noaa_daily_clean",pattern = "\\.parquet$")
+saved_files <- list.files("data/processed/noaa_daily_clean",pattern = "\\.parquet$")
 length(saved_files)
 setdiff(paste0("daily_", years, ".parquet"), saved_files)
-write_csv(annual_validation, "data/noaa_annual_validation.csv")
+write_csv(annual_validation, "data/validation/noaa_annual_validation.csv")

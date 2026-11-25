@@ -8,7 +8,7 @@ library(tidyverse)
 # keep fips as character so we don't lose leading zeros
 births <- read_csv("data/processed/births_county_month.csv", col_types = cols(fips = col_character()))
 
-heat <- read_csv("data/noaa_county_month.csv", col_types = cols(fips = col_character()))
+heat <- read_csv("data/processed/noaa_county_month.csv", col_types = cols(fips = col_character()))
 
 # take a look at both datasets
 dim(births)
@@ -136,4 +136,4 @@ births_heat %>%
 # keep all months and both heat wave definitions for now 
 # we'll subset the data as needed when fitting the models
 
-write_csv(births_heat, "data/births_heat_county_month.csv")
+write_csv(births_heat, "data/processed/births_heat_county_month.csv")

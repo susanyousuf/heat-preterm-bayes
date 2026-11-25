@@ -7,7 +7,7 @@ library(arrow)
 library(lubridate)
 
 # load cleaned daily temperature data
-noaa_daily <- open_dataset("data/noaa_daily_clean", format = "parquet")
+noaa_daily <- open_dataset("data/processed/noaa_daily_clean", format = "parquet")
 
 noaa_daily$schema 
 
@@ -46,7 +46,7 @@ stopifnot(nrow(thresholds) == 37284,
   all(thresholds$tmax_p90 <= thresholds$tmax_p95))
 
 # save thresholds so we don't have to recalculate them later
-write_csv(thresholds, "data/noaa_tmax_thresholds.csv")
+write_csv(thresholds, "data/processed/noaa_tmax_thresholds.csv")
 
 # identify hot days and heat waves for 2016-2024
 monthly_heat <- map_dfr(2016:2024, function(yr) {
@@ -134,4 +134,4 @@ stopifnot(nrow(monthly_heat) == 335556,
 
 
 # save monthly heat data for the merge with natality data
-write_csv(monthly_heat, "data/noaa_county_month.csv")
+write_csv(monthly_heat, "data/processed/noaa_county_month.csv")

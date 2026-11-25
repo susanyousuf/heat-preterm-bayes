@@ -18,9 +18,9 @@ library(tidyverse)
 ### natality CDC WONDER data
 ```{r}
 #| label: total births data
-tot1 <- read_tsv("data/wonder_total_2016_2018.tsv") 
-tot2 <- read_tsv("data/wonder_total_2019_2021.tsv") 
-tot3 <- read_tsv("data/wonder_total_2022_2024.tsv")
+tot1 <- read_tsv("data/raw/wonder_total_2016_2018.tsv") 
+tot2 <- read_tsv("data/raw/wonder_total_2019_2021.tsv") 
+tot3 <- read_tsv("data/raw/wonder_total_2022_2024.tsv")
 
 # combine all 3 into one table
 tot <- bind_rows(tot1, tot2, tot3)
@@ -54,9 +54,9 @@ says numeric, so none of the total birth counts are suppressed -> would be chr i
 ```{r}
 #| label: loading preterm data
 
-pre1 <- read_tsv("data/wonder_preterm_2016_2018.tsv")
-pre2 <- read_tsv("data/wonder_preterm_2019_2021.tsv")
-pre3 <- read_tsv("data/wonder_preterm_2022_2024.tsv")
+pre1 <- read_tsv("data/raw/wonder_preterm_2016_2018.tsv")
+pre2 <- read_tsv("data/raw/wonder_preterm_2019_2021.tsv")
+pre3 <- read_tsv("data/raw/wonder_preterm_2022_2024.tsv")
 
 pre <- bind_rows(pre1, pre2, pre3) 
 
@@ -278,7 +278,7 @@ so now 67,608 rows are in the df, dropped 108 empty CT rows.
 ```{r}
 #| label: save births df
 
-write_csv(df, "data/births_county_month.csv")   # save the cleaned births data
+write_csv(df, "data/processed/births_county_month.csv")   # save the cleaned births data
 ```
 
 ### Takeaway
