@@ -15,7 +15,7 @@ knitr::opts_chunk$set(echo = TRUE)
 #| label: load libraries and births data
 
 library(tidyverse)
-df <- read_csv("data/births_county_month.csv",
+df <- read_csv("data/processed/births_county_month.csv",
                col_types = cols(fips = "c"))  
 ```
 
@@ -24,7 +24,7 @@ saved the cleaned births data in the natality EDA and loaded it here, so each fi
 ```{r}
 #| label: noaa temp data 
 
-temp <- read_fwf("data/climdiv-tmpccy-v1.0.0-20261105.txt", 
+temp <- read_fwf("data/raw/climdiv-tmpccy-v1.0.0-20261105.txt", 
                  col_positions = fwf_widths(
                    c(2, 3, 2, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7), 
                    c("noaa_state", "county_code", "element", "year", "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")), 
@@ -178,7 +178,7 @@ The odds ratio was 1.0025 so a small effect. Next I’ll try just summer months.
 ```{r}
 #| label: save merged data 
 
-write_csv(merged, "data/merged_county_month.csv")
+write_csv(merged, "data/processed/legacy/merged_county_month.csv")
 ```
 
 

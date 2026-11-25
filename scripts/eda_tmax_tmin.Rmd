@@ -17,7 +17,7 @@ knitr::opts_chunk$set(echo = TRUE)
 #| label: load libraries and reading in births data
 
 library(tidyverse)
-df <- read_csv("data/births_county_month.csv",
+df <- read_csv("data/processed/births_county_month.csv",
                col_types = cols(fips = "c"))
 ```
 
@@ -26,7 +26,7 @@ df <- read_csv("data/births_county_month.csv",
 #| label: noaa temp max data
 
 
-tmax <- read_fwf("data/climdiv-tmaxcy-v1.0.0-20261105.txt", 
+tmax <- read_fwf("data/raw/climdiv-tmaxcy-v1.0.0-20261105.txt", 
                  col_positions = fwf_widths(
                    c(2, 3, 2, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7), 
                    c("noaa_state", "county_code", "element", "year", "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")), 
@@ -39,7 +39,7 @@ head(tmax)
 ```{r}
 #| label: noaa temp min data 
 
-tmin <- read_fwf("data/climdiv-tmincy-v1.0.0-20261105.txt", 
+tmin <- read_fwf("data/raw/climdiv-tmincy-v1.0.0-20261105.txt", 
                  col_positions = fwf_widths( 
                    c(2, 3, 2, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7), 
                    c("noaa_state", "county_code", "element", "year", "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")), 
