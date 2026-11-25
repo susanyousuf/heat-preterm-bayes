@@ -193,7 +193,7 @@ model_data_summer <-births_heat_county_month %>%
                             n.iter = 50000, n.burnin = 25000, n.thin = 1, 
                             model.file=  summer_logit_90_vague)
   print( summerheat.out_90_vague, digits = 5)
-  
+  #Did not mix well, vague prior may not work 
 #_________________________________________
 
 model_data_95 <- list(
