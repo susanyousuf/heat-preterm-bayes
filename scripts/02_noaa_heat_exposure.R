@@ -1,6 +1,6 @@
 # NOAA heat exposure measures
-# Reference period: 1991-2020
-# Study period: 2016-2024
+# reference period: 1991-2020
+# study period: 2016-2024
 
 library(tidyverse)
 library(arrow)
