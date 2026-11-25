@@ -1,0 +1,474 @@
+---
+title: "heatwave_validation"
+author: "Komal"
+date: "2026-11-25"
+output: html_document
+---
+
+```{r}
+library(tidyverse)
+library(arrow)
+library(lubridate)
+
+daily <- open_dataset("../data/noaa_daily_clean")
+
+daily$schema
+```
+
+```{r}
+daily |>
+  head(10) |>
+  collect()
+```
+
+```{r}
+daily |>
+  summarise(total_rows = n()) |>
+  collect()
+
+```
+
+# Checking missing values and temp consistency:
+```{r}
+daily_quality <- daily |>
+  summarise(
+    total_rows = n(),
+    missing_fips = sum(is.na(fips)),
+    missing_date = sum(is.na(date)),
+    missing_tmax = sum(is.na(tmax)),
+    missing_tmin = sum(is.na(tmin)),
+    invalid_temperature = sum(tmax < tmin, na.rm = TRUE),
+    min_tmax = min(tmax, na.rm = TRUE),
+    max_tmax = max(tmax, na.rm = TRUE),
+    first_date = min(date),
+    last_date = max(date)
+  ) |>
+  collect()
+
+daily_quality |> print(width = Inf)
+```
+
+# Checking annual coverage
+```{r}
+annual_coverage <- daily |>
+  group_by(YEAR) |>
+  summarise(
+    observations = n(),
+    counties = n_distinct(fips),
+    .groups = "drop"
+  ) |>
+  collect() |>
+  arrange(YEAR) |>
+  mutate(
+    expected_days = if_else(leap_year(YEAR), 366L, 365L),
+    expected_observations = counties * expected_days,
+    difference = observations - expected_observations
+  )
+
+annual_coverage |> print(n = Inf, width = Inf)
+```
+
+# Checking duplicate county-date combinations
+```{r}
+duplicate_check <- daily |>
+  group_by(fips, date) |>
+  summarise(
+    records = n(),
+    .groups = "drop"
+  ) |>
+  filter(records > 1) |>
+  summarise(
+    duplicate_combinations = n()
+  ) |>
+  collect()
+
+duplicate_check
+```
+
+# Data Quality Validation - Findings
+The cleaned NOAA daily temp dataset contains 38,585,833 observations covering 3,107 counties per year from Jan 1,1991 to Dec 31, 2024
+
+No missing values were identified in county identifiers, dates, max temp, or min temp. Additionally, no observations violated the condition that daily max temp must be greater than or equal to daily min temp.
+
+Annual observation counts matched the expected number of county-day records for both regular and leap years. No duplicate county-date combinations were identified.
+
+These checks provide strong evidence of consistent daily coverage and support the use of the dataset for historical percentile estimation and consecutive heatwave-day identification. 
+
+```{r}
+# Prepare the historical reference dataset
+
+historical <- daily |>
+  dplyr::filter(YEAR >= 1991, YEAR <= 2020) |>
+  dplyr::select(fips, date, tmax) |>
+  collect()
+
+dim(historical)
+```
+
+```{r}
+daily |>
+  dplyr::filter(YEAR >= 1991, YEAR <= 2020) |>
+  head(5) |>
+  collect()
+```
+
+# Reproducing rushika's annual thresholds
+```{r}
+thresholds_annual <- historical |>
+  group_by(fips) |>
+  summarise(
+    p90 = quantile(tmax, probs = 0.90),
+    p95 = quantile(tmax, probs = 0.95),
+    .groups = "drop"
+  )
+
+dim(thresholds_annual)
+
+head(thresholds_annual, 10)
+
+summary(thresholds_annual)
+```
+
+# Validate the annual thresholds
+```{r}
+thresholds_annual |>
+  summarise(
+    counties = n_distinct(fips),
+    missing_p90 = sum(is.na(p90)),
+    missing_p95 = sum(is.na(p95)),
+    invalid_thresholds = sum(p90 > p95),
+    mean_p90 = mean(p90),
+    mean_p95 = mean(p95),
+    min_p90 = min(p90),
+    max_p90 = max(p90),
+    min_p95 = min(p95),
+    max_p95 = max(p95)
+  ) |>
+  print(width = Inf)
+```
+
+# Calculate monthly historical thresholds
+```{r}
+thresholds_monthly <- historical |>
+  mutate(month = month(date)) |>
+  group_by(fips, month) |>
+  summarise(
+    p90 = quantile(tmax, probs = 0.90),
+    p95 = quantile(tmax, probs = 0.95),
+    .groups = "drop"
+  )
+
+dim(thresholds_monthly)
+
+head(thresholds_monthly, 12)
+
+summary(thresholds_monthly)
+```
+
+# Validate monthly thresholds
+```{r}
+thresholds_monthly |>
+  summarise(
+    threshold_rows = n(),
+    counties = n_distinct(fips),
+    months = n_distinct(month),
+    missing_p90 = sum(is.na(p90)),
+    missing_p95 = sum(is.na(p95)),
+    invalid_thresholds = sum(p90 > p95)
+    ) |>
+  print(width = Inf)
+```
+
+90th percentile represents a less restrictive definition of extreme heat, while the 95th percentile represents a more restrctive definition. comparing them helps assess sensitivity to the exposure definition. 
+
+--> rushika's : why are there so many zeros heatwave days? restrictive percentile threshold, annual rather than monthly thresholds, seasonal differences, and the requirement for at least two consecutive hot days. 
+
+Using numerical count instead of categories because, it preserves information, avoids arbitrary cutoffs, and allow us to estimate the association per additional heatwave day.
+
+# monthly thresholds: because annual threshold remains constant, while the monthly threshold adjusts to seasonal temp. 
+
+# PREPARE the analysis dataset
+```{r}
+analysis_daily <- daily |>
+  dplyr::filter(YEAR >= 2016, YEAR <= 2024) |>
+  dplyr::select(fips, date, tmax) |>
+  collect() |>
+  mutate(
+    year = lubridate::year(date),
+    month = lubridate::month(date)
+  ) |>
+  filter(month %in% 4:8) |>
+  arrange(fips, date)
+
+dim(analysis_daily)
+
+head(analysis_daily)
+```
+
+The analysis dataset was restricted to Aripl-August for the period 2016-2024, consistent with the exisiting heatwave methodology. This ensures that differences in the resulting exposure counts are attributable to the threshold definition rather than differences in the observation period. 
+
+# Joining annual and monthly thresholds
+```{r}
+analysis_daily <- analysis_daily |>
+  left_join(
+    thresholds_annual |>
+      rename(
+        p90_annual = p90,
+        p95_annual = p95
+      ),
+    by = "fips"
+  ) |>
+  left_join(
+    thresholds_monthly |>
+      rename(
+        p90_monthly = p90,
+        p95_monthly = p95
+      ),
+    by = c("fips", "month")
+  )
+
+dim(analysis_daily)
+
+head(analysis_daily)
+```
+
+# checking whether every observation recieved its corresponding thresholds.
+```{r}
+analysis_daily |>
+  summarise(
+    total_rows = n(),
+    missing_p90_annual = sum(is.na(p90_annual)),
+    missing_p95_annual = sum(is.na(p95_annual)),
+    missing_p90_monthly = sum(is.na(p90_monthly)),
+    missing_p95_monthly = sum(is.na(p95_monthly))
+  ) |>
+  print(width = Inf)
+```
+
+# Identify the hot days
+```{r}
+analysis_daily <- analysis_daily |>
+  mutate(
+    hot90_annual = tmax >= p90_annual,
+    hot95_annual = tmax >= p95_annual,
+    hot90_monthly = tmax >= p90_monthly,
+    hot95_monthly = tmax >= p95_monthly
+  )
+
+head(analysis_daily)
+```
+
+# Independently identify consecutive heatwave days
+
+## create a reusable function
+```{r}
+identify_heatwave <- function(hot, date) {
+
+  previous_hot <- lag(hot, default = FALSE)
+  next_hot <- lead(hot, default = FALSE)
+
+  previous_consecutive <- coalesce(
+    as.integer(date - lag(date)) == 1,
+    FALSE
+  )
+
+  next_consecutive <- coalesce(
+    as.integer(lead(date) - date) == 1,
+    FALSE
+  )
+
+  hot & (
+    (previous_hot & previous_consecutive) |
+    (next_hot & next_consecutive)
+  )
+}
+```
+
+we need to apply  exactly the same heatwave identification logic to all 4 exposure definitions. a reusable function avoids inconsistencies and unnecessary repeition.
+
+# Applying the function
+```{r}
+analysis_daily <- analysis_daily |>
+  arrange(fips, date) |>
+  group_by(fips, year) |>
+  mutate(
+    hw90_annual = identify_heatwave(hot90_annual, date),
+    hw95_annual = identify_heatwave(hot95_annual, date),
+    hw90_monthly = identify_heatwave(hot90_monthly, date),
+    hw95_monthly = identify_heatwave(hot95_monthly, date)
+  ) |>
+  ungroup()
+
+head(analysis_daily)
+```
+
+I grouped by county and year, but not by month, because a heatwave can continue across two months. 
+
+Note:An independent heatwave identification algorithm was implemented using lagged and leading indicators of hot days. A day was classified as a heatwave day if it exceeded or equaled the corresponding historical percentile threshold and at least one immediately adjacent calendar day also met its applicable threshold.
+
+Unlike a row-based consecutive-run approach, this implementation explicitly verifies calendar-day continuity. Heatwaves were identified before monthly aggregation to preserve events spanning consecutive months.
+
+Limitation: i am filtering April–August before identifying heatwaves to reproduce Rushika's methodology fairly. Consequently, heatwaves extending from March into April or August into September may be truncated. i will address this in the final implementation by identifying heatwaves before restricting the months.
+
+# Aggregating heatwave days at the county-month level
+our preterm birth dataset is at the county-level, so we need the temp exposure variables at the same level. 
+
+```{r}
+hw_monthly_comparison <- analysis_daily |>
+  group_by(fips, year, month) |>
+  summarise(
+    n_days = n(),
+    hw_days90_annual = sum(hw90_annual),
+    hw_days95_annual = sum(hw95_annual),
+    hw_days90_monthly = sum(hw90_monthly),
+    hw_days95_monthly = sum(hw95_monthly),
+    .groups = "drop"
+  )
+
+dim(hw_monthly_comparison)
+
+head(hw_monthly_comparison, 10)
+```
+
+# validating the heatwave counts
+```{r}
+hw_monthly_comparison |>
+  summarise(
+    invalid_annual_percentiles =
+      sum(hw_days95_annual > hw_days90_annual),
+
+    invalid_monthly_percentiles =
+      sum(hw_days95_monthly > hw_days90_monthly),
+
+    invalid_annual_counts =
+      sum(hw_days90_annual > n_days),
+
+    invalid_monthly_counts =
+      sum(hw_days90_monthly > n_days),
+
+    missing_values =
+      sum(is.na(hw_days90_annual)) +
+      sum(is.na(hw_days95_annual)) +
+      sum(is.na(hw_days90_monthly)) +
+      sum(is.na(hw_days95_monthly))
+  ) |>
+  print(width = Inf)
+```
+
+the number of 95th percentile heatwave days cannot exceed the number of 90th percentile heatwave days. 
+
+# Compare annual and monthly heatwave counts
+```{r}
+comparison_summary <- hw_monthly_comparison |>
+  tidyr::pivot_longer(
+    cols = starts_with("hw_days"),
+    names_to = "method",
+    values_to = "heatwave_days"
+  ) |>
+  dplyr::group_by(method) |>
+  dplyr::summarise(
+    total_county_months = n(),
+    zero_count = sum(heatwave_days == 0),
+    zero_percentage = mean(heatwave_days == 0) * 100,
+    exposed_percentage = mean(heatwave_days > 0) * 100,
+    mean_days = mean(heatwave_days),
+    median_days = median(heatwave_days),
+    sd_days = sd(heatwave_days),
+    max_days = max(heatwave_days),
+    total_heatwave_days = sum(heatwave_days),
+    .groups = "drop"
+  )
+
+print(comparison_summary, width = Inf)
+```
+
+### Comparison of Annual and Monthly Heatwave Definitions
+
+An independent heatwave identification algorithm based on lagged and leading daily temperature indicators reproduced the previously reported annual zero-exposure counts exactly. The annual 90th and 95th percentile definitions produced 50,247 and 71,937 zero-exposure county-months, respectively.
+
+Contrary to the initial expectation, monthly thresholds resulted in a higher proportion of zero-exposure observations. At the 90th percentile, the percentage increased from 35.9% to 42.9%, while at the 95th percentile, it increased from 51.5% to 67.8%.
+
+The average number of heatwave days also decreased from 6.73 to 2.62 at the 90th percentile and from 3.21 to 1.20 at the 95th percentile.
+
+A possible explanation is that annual thresholds are calculated using temperatures from all seasons, making them easier to exceed during peak summer months. Monthly thresholds instead identify temperatures that are unusually high relative to the corresponding calendar month.
+
+Although annual thresholds provide greater overall exposure variability, monthly thresholds remain conceptually aligned with the research objective of examining hotter-than-normal conditions. Further investigation of monthly exposure distributions is necessary before selecting the final exposure definition.
+
+
+# Investigating the seasonal differences
+```{r}
+comparison_by_month <- hw_monthly_comparison |>
+  tidyr::pivot_longer(
+    cols = starts_with("hw_days"),
+    names_to = "method",
+    values_to = "heatwave_days"
+  ) |>
+  dplyr::group_by(month, method) |>
+  dplyr::summarise(
+    total_county_months = n(),
+    zero_count = sum(heatwave_days == 0),
+    zero_percentage = mean(heatwave_days == 0) * 100,
+    mean_days = mean(heatwave_days),
+    median_days = median(heatwave_days),
+    sd_days = sd(heatwave_days),
+    max_days = max(heatwave_days),
+    .groups = "drop"
+  )
+
+print(comparison_by_month, n = Inf, width = Inf)
+```
+
+# Viz 1. Zero exposure by month
+```{r}
+ggplot(
+  comparison_by_month,
+  aes(
+    x = factor(month, levels = 4:8,
+               labels = month.abb[4:8]),
+    y = zero_percentage,
+    fill = method
+  )
+) +
+  geom_col(position = "dodge") +
+  labs(
+    title = "Zero Heatwave Exposure by Month",
+    subtitle = "Annual vs Monthly Historical Thresholds",
+    x = "Month",
+    y = "Zero exposure (%)",
+    fill = "Exposure definition"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+# Viz 2 Average heatwave days by month
+```{r}
+ggplot(
+  comparison_by_month,
+  aes(
+    x = factor(month, levels = 4:8,
+               labels = month.abb[4:8]),
+    y = mean_days,
+    color = method,
+    group = method
+  )
+) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 3) +
+  labs(
+    title = "Average Heatwave Days by Month",
+    subtitle = "Comparison of Four Exposure Definitions",
+    x = "Month",
+    y = "Mean heatwave days",
+    color = "Exposure definition"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+# Final Conclusion
+The independent validation successfully reproduced the previously reported annual heatwave zero-exposure counts using an alternative algorithm based on lagged and leading daily temperature indicators.
+
+Both annual and monthly historical thresholds were calculated and compared. Following the group discussion county-specific monthly thresholds at the 90th and 95th percentiles were selected for the main analysis.
+
+This validation serves as supplementary methodological documentation. The subsequent statistical modeling will use the team's finalized births_heat_county_month.csv dataset to maintain consistency across all models.
