@@ -1,0 +1,3339 @@
+---
+title: "Bayesian Analysis of Heat and Preterm Birth"
+subtitle: "Model 1: Beta-Binomial Conjugate Analysis"
+author: "Komal"
+date: "2026-11-25"
+output: html_document
+---
+
+# Model 1: Beta-Binomial Conjugate Analysis
+
+## 1. Introduction and Objective
+the objective of this analysis is to establish a baseline Bayesian model for estimating the probability of preterm birth using county-month-level birth data. 
+
+The Beta-Bionomial conjuagte framework provides a mathematically interpretable approach for updating prior beliefs about preterm birth probability using observed birth counts. This model serves as a foundation for subsequent Bayesian logistic regression models investigating the association between heat exposure and preterm birth.
+
+The analysis uses the finalized merged birth and temperature dataset, which contains monthly heat exposure measures based on county-specific historical 90th and 95th percentile temperature thresholds.
+
+## 2. Data loading and understanding
+
+```{r}
+library(tidyverse)
+library(lubridate)
+
+births_heat <- read_csv(
+  "../data/processed/births_heat_county_month.csv",
+  col_types = cols(fips = col_character())
+)
+
+dim(births_heat)
+names(births_heat)
+glimpse(births_heat)
+head(births_heat, 10)
+```
+# Examining suppression and unidentified observations
+
+```{r}
+births_heat |>
+  group_by(unidentified, preterm_suppr) |>
+  summarise(
+    county_months = n(),
+    total_births = sum(births, na.rm = TRUE),
+    missing_preterm = sum(is.na(preterm)),
+    .groups = "drop"
+  ) |>
+  mutate(
+    percentage = county_months / sum(county_months) * 100
+  ) |>
+  print(width = Inf)
+```
+# Data Understanding and Suppression Assessment
+
+The finalized merged daatset contains 61,884 county-month observations, representing 26,423,051 total births. All observations have identified geographical locations, allowing them to be matched with county-specific heat exposure measures. 
+
+Approx. 88.4% of the observations have fully observed preterm birth counts, while 11.6% have suppressed counts. All 7,168 missing preterm birth counts correspond to observations flagged as suppressed. 
+
+Although suppressed observations account for 11.6% of the county-month records, they represent only approx. 2.83% of total births. This suggests that suppression is more prevalent in county-months with smaller birth populations.
+
+For the initial Beta-Binomial conjugate analysis, fully observed observations will be used to establish a baseline posterior distribution. Suppressed observations will be retained separately for subsequent analysis to account for uncertainty and potential selection bias.
+
+# Data Preparation and Validation
+```{r}
+validation_summary <- births_heat |>
+  summarise(
+    total_observations = n(),
+    unique_counties = n_distinct(fips),
+    first_year = min(year),
+    last_year = max(year),
+    unique_months = n_distinct(month),
+    missing_births = sum(is.na(births)),
+    zero_births = sum(births == 0, na.rm = TRUE),
+    negative_births = sum(births < 0, na.rm = TRUE),
+    negative_preterm = sum(preterm < 0, na.rm = TRUE),
+    preterm_exceeds_births = sum(preterm > births, na.rm = TRUE),
+    missing_p90 = sum(is.na(heatwave_days_p90)),
+    missing_p95 = sum(is.na(heatwave_days_p95))
+  )
+
+print(validation_summary, width = Inf)
+```
+```{r}
+# Check for duplicate county-month observations:
+births_heat |>
+  count(fips, year, month) |>
+  filter(n > 1)
+```
+
+# Data Validation results
+the finalized dataset contains 61,884 county-month observations across 563 counties, covering all 12 calendar months from 2016-2024. 
+
+The validation checks identified no missing, zero, or negative total birth counts. Additionally, no observed preterm birth counts were negative or exceeded the corresponding total birth counts.
+
+Both the 90th and 95th percentile heatwave-day variables contain no missing values. No duplicate county-month observations were identified.
+
+These results support the suitability of the dataset for Binomial likelihood modeling, subject to appropriate handling of suppressed preterm birth counts and verification of the remaining model assumptions.
+
+# Preparing the modeling datasets:
+created two separate objects without modifying the original births_heat dataset.
+- births_observed: Fully observed preterm birth counts for the initial conjugate analysis.
+- births_suppressed: Suppressed preterm birth counts for the subsequent suppression-aware analysis.
+
+```{r}
+# Verify integer-valued birth counts
+stopifnot(
+  all(births_heat$births == floor(births_heat$births)),
+  all(
+    births_heat$preterm == floor(births_heat$preterm),
+    na.rm = TRUE
+  )
+)
+
+# Verify balanced county-month panel
+births_heat |>
+  count(fips, name = "n_months") |>
+  count(n_months, name = "n_counties")
+```
+
+```{r}
+# Fully observed observations
+births_observed <- births_heat |>
+  filter(
+    unidentified == FALSE,
+    preterm_suppr == FALSE,
+    !is.na(preterm)
+  ) |>
+  mutate(
+    non_preterm = births - preterm
+  )
+
+# Suppressed observations
+births_suppressed <- births_heat |>
+  filter(
+    unidentified == FALSE,
+    preterm_suppr == TRUE
+  )
+
+# Check dimensions
+dim(births_observed)
+dim(births_suppressed)
+
+# Verify that all observations are accounted for
+stopifnot(
+  nrow(births_observed) +
+    nrow(births_suppressed) == nrow(births_heat)
+)
+```
+
+The panel structure was verified, confirming that all 573 counties contain 108 monthly observations covering the study period of 2016–2024.
+
+The dataset was successfully separated into 54,716 fully observed county-month records and 7,168 suppressed records. An additional variable, `non_preterm`, was created in the fully observed dataset to represent the number of non-preterm births.
+
+All 61,884 observations are accounted for across the two subsets, ensuring that no records were unintentionally removed during data preparation.
+
+# Exploratory analysis of baseline preterm birth rates
+```{r}
+baseline_summary <- births_observed |>
+  summarise(
+    county_months = n(),
+    unique_counties = n_distinct(fips),
+    total_births = sum(births),
+    total_preterm = sum(preterm),
+    total_non_preterm = sum(non_preterm),
+    pooled_rate = total_preterm / total_births,
+    mean_county_month_rate = mean(rate),
+    median_county_month_rate = median(rate),
+    sd_county_month_rate = sd(rate),
+    min_rate = min(rate),
+    max_rate = max(rate)
+  )
+
+print(baseline_summary, width = Inf)
+```
+# two different rate
+- pooled rate: total preterm births divided by total births --> each birth receives equal weight
+- mean county-month rate: average of individual county-month rates --> each county-month receives equal weight. 
+
+
+# Viz the distribution
+```{r}
+ggplot(births_observed, aes(x = rate)) +
+  geom_histogram(
+    bins = 50,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  geom_vline(
+    xintercept = baseline_summary$pooled_rate,
+    color = "red",
+    linetype = "dashed",
+    linewidth = 1
+  ) +
+  scale_x_continuous(
+    labels = scales::percent_format()
+  ) +
+  labs(
+    title = "Distribution of County-Month Preterm Birth Rates",
+    subtitle = "Fully observed records, 2016–2024",
+    x = "Preterm Birth Rate",
+    y = "Number of County-Month Observations",
+    caption = "Red dashed line represents the pooled preterm birth rate."
+  ) +
+  theme_minimal()
+```
+
+The observed dataset contains approximately 25.68 million births, of which 2.61 million were preterm, resulting in a pooled preterm birth rate of 10.2%.
+
+The distribution of county-month preterm birth rates is unimodal and moderately right-skewed, with a mean of 10.6% and a median of 10.3%. Most observations are concentrated around the pooled rate, although considerable variation exists across county-months.
+
+The difference between the pooled rate and the mean county-month rate reflects differences in birth population sizes across observations. This variability motivates the estimation of county-specific posterior probabilities in addition to the overall baseline model.
+
+These results describe fully observed records only and may be affected by the exclusion of suppressed preterm birth counts.
+
+## 4. Bayesian Model Formulation
+
+### 4.1 Binomial Likelihood
+
+Let $Y_{it}$ represent the number of preterm births and
+$n_{it}$ represent the total number of births in county
+$i$ during month $t$.
+
+For the initial pooled baseline model, a common preterm
+birth probability $p$ is assumed across all fully
+observed county-month observations.
+
+$$
+Y_{it} \mid p \sim \text{Binomial}(n_{it},p)
+$$
+
+The probability mass function is given by:
+
+$$
+P(Y_{it}=y_{it}\mid p)
+=
+\binom{n_{it}}{y_{it}}
+p^{y_{it}}(1-p)^{n_{it}-y_{it}}
+$$
+
+Assuming conditional independence, the joint likelihood is:
+
+$$
+L(p\mid \mathbf{y},\mathbf{n})
+=
+\prod_{i,t}
+\binom{n_{it}}{y_{it}}
+p^{y_{it}}(1-p)^{n_{it}-y_{it}}
+$$
+
+Ignoring terms that do not depend on $p$, the likelihood
+can be expressed as:
+
+$$
+L(p\mid \mathbf{y},\mathbf{n})
+\propto
+p^{\sum_{i,t}y_{it}}
+(1-p)^{\sum_{i,t}(n_{it}-y_{it})}
+$$
+
+The observed data contain 2,611,059 preterm births and
+23,065,190 non-preterm births. Therefore:
+
+$$
+L(p\mid \mathbf{y},\mathbf{n})
+\propto
+p^{2611059}(1-p)^{23065190}
+$$
+
+This pooled model provides an initial baseline estimate
+before accounting for geographical heterogeneity,
+temporal variation, and heat exposure.
+
+# 4.2 Prior specification
+Since $p$ is a probability bounded between zero and one, we assign a Beta prior:
+
+$$
+p\sim\text(\alpha,\beta)
+$$
+
+The Beta prior has the density:
+$$
+\pi(p)=
+\frac1
+p^(1-p)^
+$$
+
+Its mean and variance are:
+$$
+E[p]=\frac
+$$
+
+$$
+\operatorname(p)=
+\frac
+
+$$
+
+# Creating the prior distribution dataset
+```{r}
+library(tidyverse)
+
+prior_grid <- tibble(
+  p = seq(0.001, 0.999, length.out = 1000),
+  Uniform = dbeta(p, 1, 1),
+  Jeffreys = dbeta(p, 0.5, 0.5),
+  Weakly_Informative = dbeta(p, 2, 18),
+  Informative = dbeta(p, 10, 90)
+) |>
+  pivot_longer(
+    cols = -p,
+    names_to = "Prior",
+    values_to = "Density"
+  )
+
+dim(prior_grid)
+head(prior_grid)
+```
+
+# Plotting the prior distribution
+```{r}
+ggplot(prior_grid, aes(x = p, y = Density, color = Prior)) +
+  geom_line(linewidth = 1) +
+  scale_x_continuous(
+    labels = scales::percent_format()
+  ) +
+  labs(
+    title = "Comparison of Beta Prior Distributions",
+    x = "Probability of Preterm Birth",
+    y = "Prior Density",
+    color = "Prior Distribution"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+# Interpretation of Prior Distributions
+Four Beta prior distributions were considered to examine the sensitivity of posterior estimates to different prior assumptions.
+
+The uniform and Jeffreys priors serve as reference priors, while the weakly informative Beta(2,18) and more informative Beta(10,90) priors represent illustrative prior beliefs centered around a preterm birth probability of 10%. Although the latter two distributions have the same prior mean, they differ in concentration and uncertainty.
+
+Given the large number of observed births, the pooled posterior is expected to be relatively insensitive to the selected prior. However, prior specification may have a greater influence on county-specific estimates where sample sizes are smaller.
+
+The uniform Beta(1,1) prior is selected as the initial reference prior, while the remaining distributions will be evaluated through prior sensitivity analysis.
+
+# 4.3 Posterior Derivation and Estimation
+For the initial pooled baseline model, we use the uniform
+Beta(1,1) prior to estimate the overall probability of
+preterm birth.
+
+According to Bayes' theorem:
+
+$$
+\pi(p\mid\mathbf{y}) =
+\frac{L(\mathbf{y}\mid p)\pi(p)}
+{\int_0^1 L(\mathbf{y}\mid p)\pi(p)\,dp}
+$$
+
+Since the denominator does not depend on $p$, the posterior
+distribution is proportional to the product of the
+likelihood and the prior:
+
+$$
+\pi(p\mid\mathbf{y})
+\propto L(\mathbf{y}\mid p)\pi(p)
+$$
+
+Let $N$ represent the total number of observed births and
+$Y$ represent the total number of observed preterm births.
+
+The Binomial likelihood is:
+
+$$
+L(\mathbf{y}\mid p)
+\propto p^Y(1-p)^{N-Y}
+$$
+
+The Beta prior is:
+
+$$
+\pi(p)\propto p^{\alpha-1}(1-p)^{\beta-1}
+$$
+
+Substituting the likelihood and prior into Bayes' theorem:
+
+$$
+\pi(p\mid\mathbf{y})
+\propto
+p^Y(1-p)^{N-Y}
+p^{\alpha-1}(1-p)^{\beta-1}
+$$
+
+Combining the exponents:
+
+$$
+\pi(p\mid\mathbf{y})
+\propto
+p^{Y+\alpha-1}(1-p)^{N-Y+\beta-1}
+$$
+
+The resulting expression follows the kernel of a Beta
+distribution. Therefore, the posterior distribution is:
+
+$$
+p\mid\mathbf{y}
+\sim \text{Beta}(\alpha+Y,\beta+N-Y)
+$$
+
+The updated posterior parameters are:
+
+$$
+\alpha_{\text{post}}=\alpha+Y
+$$
+
+$$
+\beta_{\text{post}}=\beta+N-Y
+$$
+
+Using the uniform Beta(1,1) prior and the observed
+birth counts:
+
+$$
+\alpha_{\text{post}}=1+2611059=2611060
+$$
+
+$$
+\beta_{\text{post}}=1+23065190=23065191
+$$
+
+Therefore, the posterior distribution is:
+
+$$
+p\mid\mathbf{y}
+\sim \text{Beta}(2611060,23065191)
+$$
+
+Since the prior and posterior distributions belong to the
+same distribution family, the Beta prior is conjugate
+to the Binomial likelihood.
+
+This conjugate relationship allows the posterior
+distribution to be obtained analytically without
+requiring MCMC sampling.
+
+# 5. Overall Baseline Posterior Estimation
+## 5.1 Calculate posterior paramters
+
+```{r}
+# Specify the uniform prior
+alpha_prior <- 1
+beta_prior <- 1
+
+# Obtain observed birth counts
+N <- sum(births_observed$births)
+Y <- sum(births_observed$preterm)
+
+# Calculate posterior parameters
+alpha_post <- alpha_prior + Y
+beta_post <- beta_prior + (N - Y)
+
+posterior_parameters <- tibble(
+  alpha_prior = alpha_prior,
+  beta_prior = beta_prior,
+  total_births = N,
+  preterm_births = Y,
+  non_preterm_births = N - Y,
+  alpha_post = alpha_post,
+  beta_post = beta_post
+)
+
+print(posterior_parameters, width = Inf)
+```
+
+## 5.2 Posterior summary statistics
+The posterior mean represents the expected probability
+of preterm birth after incorporating the observed data.
+
+$$
+E[p\mid\mathbf{y}]
+=
+\frac{\alpha_{\text{post}}}
+{\alpha_{\text{post}}+\beta_{\text{post}}}
+$$
+
+The posterior variance measures uncertainty in the
+estimated probability:
+
+$$
+\operatorname{Var}(p\mid\mathbf{y})
+=
+\frac{\alpha_{\text{post}}\beta_{\text{post}}}
+{(\alpha_{\text{post}}+\beta_{\text{post}})^2
+(\alpha_{\text{post}}+\beta_{\text{post}}+1)}
+$$
+
+The posterior standard deviation is:
+
+$$
+SD(p\mid\mathbf{y})
+=
+\sqrt{\operatorname{Var}(p\mid\mathbf{y})}
+$$
+
+The posterior mode, when both posterior shape
+parameters are greater than one, is:
+
+$$
+\text{Mode}(p\mid\mathbf{y})
+=
+\frac{\alpha_{\text{post}}-1}
+{\alpha_{\text{post}}+\beta_{\text{post}}-2}
+$$
+
+The 95% equal-tailed credible interval is obtained
+using the 2.5th and 97.5th percentiles of the
+posterior distribution:
+
+$$
+CrI_{95\%}=
+\left[
+F^{-1}(0.025),F^{-1}(0.975)
+\right]
+$$
+
+Conditional on the specified model, prior, and observed
+data, the credible interval contains 95% of the
+posterior probability of the unknown parameter.
+
+```{r}
+# Posterior mean
+posterior_mean <- alpha_post /
+  (alpha_post + beta_post)
+
+# Posterior variance
+posterior_variance <- (alpha_post * beta_post) /
+  ((alpha_post + beta_post)^2 *
+     (alpha_post + beta_post + 1))
+
+# Posterior standard deviation
+posterior_sd <- sqrt(posterior_variance)
+
+# Posterior median
+posterior_median <- qbeta(
+  0.5, alpha_post, beta_post
+)
+
+# Posterior mode
+posterior_mode <- (alpha_post - 1) /
+  (alpha_post + beta_post - 2)
+
+# 95% credible interval
+credible_interval <- qbeta(
+  c(0.025, 0.975),
+  alpha_post,
+  beta_post
+)
+
+# Summary table
+posterior_summary <- tibble(
+  observed_rate = Y / N,
+  posterior_mean = posterior_mean,
+  posterior_median = posterior_median,
+  posterior_mode = posterior_mode,
+  posterior_sd = posterior_sd,
+  lower_95 = credible_interval[1],
+  upper_95 = credible_interval[2]
+)
+
+print(posterior_summary, width = Inf)
+```
+
+```{r}
+posterior_summary |>
+  mutate(across(everything(), ~ round(.x, 8))) |>
+  as.data.frame()
+```
+
+## 5.3 Viz the posterior distribution
+```{r}
+posterior_grid <- tibble(
+  p = seq(
+    posterior_mean - 5 * posterior_sd,
+    posterior_mean + 5 * posterior_sd,
+    length.out = 2000
+  )
+) |>
+  mutate(
+    density = dbeta(p, alpha_post, beta_post)
+  )
+
+head(posterior_grid)
+```
+
+```{r}
+ggplot(posterior_grid, aes(x = p, y = density)) +
+  geom_area(
+    data = posterior_grid |>
+      filter(
+        p >= credible_interval[1],
+        p <= credible_interval[2]
+      ),
+    fill = "steelblue",
+    alpha = 0.3
+  ) +
+  geom_line(
+    color = "steelblue",
+    linewidth = 1
+  ) +
+  geom_vline(
+    xintercept = posterior_mean,
+    color = "red",
+    linetype = "dashed",
+    linewidth = 1
+  ) +
+  geom_vline(
+    xintercept = credible_interval,
+    color = "darkgreen",
+    linetype = "dotted"
+  ) +
+  scale_x_continuous(
+    labels = scales::percent_format(
+      accuracy = 0.001
+    )
+  ) +
+  labs(
+    title = "Posterior Distribution of Preterm Birth Probability",
+    subtitle = "Beta-Binomial conjugate model with uniform prior",
+    x = "Probability of Preterm Birth",
+    y = "Posterior Density",
+    caption = "Shaded region represents the 95% credible interval."
+  ) +
+  theme_minimal()
+```
+
+## 5.4 Interpretation of Posterior Results
+Using the uniform Beta(1,1) prior, the posterior distribution was obtained analytically with shape parameters of 2,611,060 and 23,065,191.
+
+The posterior mean probability of preterm birth is approximately 10.169%, with a 95% credible interval of [10.157%, 10.181%]. The posterior mean, median, mode, and observed rate are nearly identical, indicating that the large observed sample dominates the prior.
+
+The posterior distribution is approximately symmetric and highly concentrated around its mean. However, the narrow credible interval reflects the assumptions of the pooled Binomial model, which does not account for geographical heterogeneity, temporal variation, heat exposure, or suppressed observations.
+
+This model establishes an overall baseline for subsequent county-specific and heat-exposure-specific Bayesian analyses.
+
+# 6. Prior Sensitivity Analysis
+## 6.1 Mathematical formulation
+For any Beta prior, the posterior mean can be expressed as:
+$$
+E[p\mid\mathbf]
+\frac
+$$
+
+we can also rewrite this as:
+$$
+E[p\mid\mathbf]
+\underbrace}}
+\frac
++
+\underbrace}}
+\frac
+$$
+
+## 6.2 Implement prior sensitivity analysis
+```{r}
+prior_candidates <- tibble(
+  prior = c(
+    "Uniform",
+    "Jeffreys",
+    "Weakly Informative",
+    "More Informative"
+  ),
+  alpha_prior = c(1, 0.5, 2, 10),
+  beta_prior = c(1, 0.5, 18, 90)
+) |>
+  dplyr::mutate(
+    prior_mean = alpha_prior / (alpha_prior + beta_prior),
+    prior_concentration = alpha_prior + beta_prior
+  )
+
+print(prior_candidates, width = Inf)
+```
+```{r}
+str(prior_candidates)
+```
+
+ Calculating posterior senstivity
+```{r}
+N <- sum(births_observed$births)
+Y <- sum(births_observed$preterm)
+
+prior_sensitivity <- prior_candidates |>
+  dplyr::mutate(
+    alpha_post = alpha_prior + Y,
+    beta_post = beta_prior + (N - Y),
+
+    posterior_mean = alpha_post /
+      (alpha_post + beta_post),
+
+    posterior_sd = sqrt(
+      (alpha_post * beta_post) /
+        ((alpha_post + beta_post)^2 *
+           (alpha_post + beta_post + 1))
+    ),
+
+    lower_95 = qbeta(
+      0.025, alpha_post, beta_post
+    ),
+
+    upper_95 = qbeta(
+      0.975, alpha_post, beta_post
+    ),
+
+    prior_weight = prior_concentration /
+      (prior_concentration + N),
+
+    data_weight = N /
+      (prior_concentration + N)
+  )
+
+print(prior_sensitivity, width = Inf)
+```
+
+```{r}
+prior_sensitivity |>
+  select(
+    prior,
+    prior_mean,
+    posterior_mean,
+    posterior_sd,
+    lower_95,
+    upper_95,
+    prior_weight
+  ) |>
+  mutate(
+    across(where(is.numeric), ~ round(.x, 10))
+  ) |>
+  as.data.frame()
+```
+
+## 6.3 Compare posterior distribution
+```{r}
+# Create a common probability grid
+sensitivity_grid <- expand_grid(
+  prior = prior_sensitivity$prior,
+  p = seq(
+    posterior_mean - 5 * posterior_sd,
+    posterior_mean + 5 * posterior_sd,
+    length.out = 2000
+  )
+) |>
+  left_join(
+    prior_sensitivity |>
+      select(prior, alpha_post, beta_post),
+    by = "prior"
+  ) |>
+  dplyr::mutate(
+    density = dbeta(p, alpha_post, beta_post)
+  )
+
+dim(sensitivity_grid)
+head(sensitivity_grid)
+```
+
+```{r}
+ggplot(
+  sensitivity_grid,
+  aes(x = p, y = density,
+      color = prior, linetype = prior)
+) +
+  geom_line(linewidth = 1) +
+  scale_x_continuous(
+    labels = scales::percent_format(
+      accuracy = 0.001
+    )
+  ) +
+  labs(
+    title = "Posterior Sensitivity to Prior Specification",
+    subtitle = "Comparison of four Beta prior distributions",
+    x = "Probability of Preterm Birth",
+    y = "Posterior Density",
+    color = "Prior",
+    linetype = "Prior"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    legend.box = "vertical"
+  )
+```
+
+## 6.4 Quantify posterior sensitivity
+```{r}
+sensitivity_difference <- prior_sensitivity |>
+  dplyr::mutate(
+    difference_from_uniform =
+      posterior_mean -
+      posterior_mean[prior == "Uniform"],
+
+    difference_percentage_points =
+      difference_from_uniform * 100,
+
+    credible_interval_width =
+      upper_95 - lower_95
+  ) |>
+  select(
+    prior,
+    posterior_mean,
+    difference_from_uniform,
+    difference_percentage_points,
+    credible_interval_width
+  )
+
+as.data.frame(sensitivity_difference)
+```
+
+# Interpretation:
+The posterior distributions obtained from all four candidate Beta priors overlap almost completely. The posterior means, standard deviations, and 95% credible intervals are nearly identical across the different prior specifications.
+
+The maximum absolute difference in posterior means relative to the uniform prior is approximately 0.00000376 percentage points. This indicates that the large observed sample dominates the selected priors.
+
+Therefore, the uniform Beta(1,1) prior will be retained as the reference prior for the subsequent conjugate analysis. However, this robustness is specific to the pooled model and does not necessarily extend to smaller county-specific samples or alternative modeling assumptions.
+
+# 7. County and heat model
+##7.1 Mathematical Formulation of the Combined Conjugate Model
+
+Let:
+
+- $i$ represent the county.
+- $t$ represent the month-year observation.
+- $h$ represent heatwave exposure status.
+- $q$ represent the percentile threshold (90th or 95th).
+- $Y_{it}$ represent the number of preterm births.
+- $n_{it}$ represent the total number of births.
+- $H_{it}^{(q)}$ represent the number of heatwave days.
+
+Heatwave exposure is defined as:
+
+$$
+h_{it}^{(q)} =
+\begin{cases}
+0, & H_{it}^{(q)} = 0 \\
+1, & H_{it}^{(q)} > 0
+\end{cases}
+$$
+
+Therefore, each county-month is classified as either
+heatwave-exposed or unexposed under the selected
+percentile threshold.
+
+#### Likelihood
+
+The number of preterm births follows a Binomial
+distribution:
+
+$$
+Y_{it} \mid p_{ih}^{(q)}
+\sim \text{Binomial}(n_{it}, p_{ih}^{(q)})
+$$
+
+Here, $p_{ih}^{(q)}$ represents the probability of
+preterm birth in county $i$ under exposure status $h$
+and percentile threshold $q$.
+
+#### Prior Distribution
+
+Based on the previous prior sensitivity analysis,
+the uniform Beta(1,1) prior is retained as the
+reference prior.
+
+$$
+p_{ih}^{(q)} \sim \text{Beta}(1,1)
+$$
+
+Independent priors are assigned to each county-exposure
+group within each threshold-specific model.
+
+#### Posterior Distribution
+
+Let $Y_{ih}^{(q)}$ denote the total number of preterm
+births within a county-exposure group and $N_{ih}^{(q)}$
+denote the corresponding total number of births.
+
+The posterior distribution is:
+
+$$
+p_{ih}^{(q)} \mid \mathbf{y}
+\sim \text{Beta}
+\left(
+1+Y_{ih}^{(q)},
+1+N_{ih}^{(q)}-Y_{ih}^{(q)}
+\right)
+$$
+
+The posterior mean is:
+
+$$
+E[p_{ih}^{(q)} \mid \mathbf{y}]
+=
+\frac{1+Y_{ih}^{(q)}}{2+N_{ih}^{(q)}}
+$$
+
+This formulation allows separate posterior probabilities
+to be estimated for exposed and unexposed months within
+each county.
+
+#### Posterior Risk Difference
+
+The posterior risk difference is defined as:
+
+$$
+\Delta_i^{(q)}
+=
+p_{i,1}^{(q)}-p_{i,0}^{(q)}
+$$
+
+A positive risk difference indicates a higher estimated
+preterm birth probability during heatwave-exposed months.
+
+A negative risk difference indicates a lower estimated
+probability during heatwave-exposed months.
+
+#### Posterior Risk Ratio
+
+The posterior risk ratio is defined as:
+
+$$
+RR_i^{(q)}
+=
+\frac{p_{i,1}^{(q)}}{p_{i,0}^{(q)}}
+$$
+
+A risk ratio greater than one indicates a higher
+estimated preterm birth probability during exposed months.
+
+#### Posterior Probability of Increased Risk
+
+To quantify the posterior evidence of a positive
+association between heatwave exposure and preterm birth,
+we calculate:
+
+$$
+P(\Delta_i^{(q)}>0 \mid \mathbf{y})
+$$
+
+Equivalently:
+
+$$
+P(p_{i,1}^{(q)}>p_{i,0}^{(q)} \mid \mathbf{y})
+$$
+
+Although the individual posterior distributions are
+available analytically, direct posterior simulation
+can be used to estimate the distributions of the risk
+difference and risk ratio.
+
+Separate analyses will be conducted using the 90th and 95th percentile heatwave definitions.
+
+# 7.2 Exploratory analysis of heatwave exposure
+### 7.2.1 Overall heat exposure summary
+```{r}
+heat_exposure_summary <- births_observed |>
+  dplyr::summarise(
+    total_county_months = n(),
+
+    no_heatwave_p90 = sum(heatwave_days_p90 == 0),
+    exposed_p90 = sum(heatwave_days_p90 > 0),
+
+    no_heatwave_p95 = sum(heatwave_days_p95 == 0),
+    exposed_p95 = sum(heatwave_days_p95 > 0),
+
+    mean_heatwave_days_p90 = mean(heatwave_days_p90),
+    mean_heatwave_days_p95 = mean(heatwave_days_p95),
+
+    max_heatwave_days_p90 = max(heatwave_days_p90),
+    max_heatwave_days_p95 = max(heatwave_days_p95),
+
+    unknown_days_p90 = sum(unknown_heatwave_days_p90),
+    unknown_days_p95 = sum(unknown_heatwave_days_p95)
+  )
+
+print(heat_exposure_summary, width = Inf)
+```
+## 7.2.2 Distribution of heatwave days
+```{r}
+births_observed |>
+  dplyr::select(
+    heatwave_days_p90,
+    heatwave_days_p95
+  ) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "threshold",
+    values_to = "heatwave_days"
+  ) |>
+  mutate(
+    threshold = recode(
+      threshold,
+      heatwave_days_p90 = "90th Percentile",
+      heatwave_days_p95 = "95th Percentile"
+    )
+  ) |>
+  ggplot(aes(x = heatwave_days, fill = threshold)) +
+  geom_histogram(
+    binwidth = 1,
+    boundary = -0.5,
+    color = "white"
+  ) +
+  facet_wrap(~ threshold, ncol = 1) +
+  labs(
+    title = "Distribution of Monthly Heatwave Exposure",
+    subtitle = "Fully observed county-month records, 2016–2024",
+    x = "Number of Heatwave Days",
+    y = "Number of County-Month Observations"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+## 7.2.3 County-level exposure coverage
+```{r}
+county_exposure_check <- births_observed |>
+  group_by(fips, county) |>
+  dplyr::summarise(
+    months_observed = n(),
+
+    no_heatwave_p90 = sum(heatwave_days_p90 == 0),
+    exposed_p90 = sum(heatwave_days_p90 > 0),
+
+    no_heatwave_p95 = sum(heatwave_days_p95 == 0),
+    exposed_p95 = sum(heatwave_days_p95 > 0),
+
+    .groups = "drop"
+  )
+
+county_exposure_check |>
+  dplyr::summarise(
+    total_counties = n(),
+
+    both_groups_p90 = sum(
+      no_heatwave_p90 > 0 & exposed_p90 > 0
+    ),
+
+    both_groups_p95 = sum(
+      no_heatwave_p95 > 0 & exposed_p95 > 0
+    )
+  )
+```
+
+## 7.2.4 Checking uncertain heatwave classification
+```{r}
+births_observed |>
+  filter(
+    unknown_heatwave_days_p90 > 0 |
+    unknown_heatwave_days_p95 > 0
+  ) |>
+  dplyr::summarise(
+    affected_county_months = n(),
+
+    uncertain_exposure_p90 = sum(
+      heatwave_days_p90 == 0 &
+      unknown_heatwave_days_p90 > 0
+    ),
+
+    uncertain_exposure_p95 = sum(
+      heatwave_days_p95 == 0 &
+      unknown_heatwave_days_p95 > 0
+    )
+  )
+```
+
+# Interpretation:
+Among the 54,716 fully observed county-month records, 64.05% experienced at least one confirmed heatwave day under the 90th percentile definition, compared to 38.92% under the 95th percentile definition.
+
+Both heatwave-day distributions are right-skewed, with a substantial proportion of county-months recording zero confirmed heatwave days. The average monthly heatwave duration decreases from 3.03 days under the p90 threshold to 1.48 days under the p95 threshold, reflecting the more restrictive temperature threshold.
+
+All 573 counties have observations in both exposure groups under the initial classification, supporting county-specific comparisons.
+
+However, 58 county-month observations contain some uncertainty in heatwave-day identification. Of these, 14 observations have uncertain binary exposure status under p90 and 23 under p95. These classifications will be handled separately before posterior estimation.
+
+# 8. County specific heatwave conjugate analysis
+## Model 1B
+## 8.1 Handleing uncertain heatwave classification
+```{r}
+births_heat_model <- births_observed |>
+  dplyr::mutate(
+    exposure_p90 = case_when(
+      heatwave_days_p90 > 0 ~ 1L,
+      heatwave_days_p90 == 0 &
+        unknown_heatwave_days_p90 == 0 ~ 0L,
+      TRUE ~ NA_integer_
+    ),
+
+    exposure_p95 = case_when(
+      heatwave_days_p95 > 0 ~ 1L,
+      heatwave_days_p95 == 0 &
+        unknown_heatwave_days_p95 == 0 ~ 0L,
+      TRUE ~ NA_integer_
+    )
+  )
+```
+
+```{r}
+births_heat_model |>
+  count(exposure_p90)
+
+births_heat_model |>
+  count(exposure_p95)
+```
+
+# 8.2 Create a reusable conjugate modeling function
+```{r}
+fit_heat_conjugate <- function(
+    data,
+    exposure_variable,
+    alpha_prior = 1,
+    beta_prior = 1
+) {
+
+  data |>
+    dplyr::mutate(
+      exposure = .data[[exposure_variable]]
+    ) |>
+    dplyr::filter(!is.na(exposure)) |>
+
+    # Aggregate by county and heat exposure
+    dplyr::group_by(fips, county, exposure) |>
+
+    dplyr::summarise(
+      county_months = n(),
+      total_births = sum(births),
+      total_preterm = sum(preterm),
+      .groups = "drop"
+    ) |>
+
+    # Calculate posterior parameters
+    dplyr::mutate(
+      total_non_preterm =
+        total_births - total_preterm,
+
+      observed_rate =
+        total_preterm / total_births,
+
+      alpha_post =
+        alpha_prior + total_preterm,
+
+      beta_post =
+        beta_prior + total_non_preterm,
+
+      posterior_mean =
+        alpha_post / (alpha_post + beta_post),
+
+      posterior_sd = sqrt(
+        (alpha_post * beta_post) /
+          ((alpha_post + beta_post)^2 *
+             (alpha_post + beta_post + 1))
+      ),
+
+      lower_95 = qbeta(
+        0.025, alpha_post, beta_post
+      ),
+
+      upper_95 = qbeta(
+        0.975, alpha_post, beta_post
+      )
+    )
+}
+```
+
+# 8.3 Fit the model for both percentile thresholds
+## 90th percentile
+```{r}
+posterior_p90 <- fit_heat_conjugate(
+  data = births_heat_model,
+  exposure_variable = "exposure_p90",
+  alpha_prior = 1,
+  beta_prior = 1
+)
+
+dim(posterior_p90)
+
+head(posterior_p90)
+```
+
+## 95th percentile
+```{r}
+posterior_p95 <- fit_heat_conjugate(
+  data = births_heat_model,
+  exposure_variable = "exposure_p95",
+  alpha_prior = 1,
+  beta_prior = 1
+)
+
+dim(posterior_p95)
+
+head(posterior_p95)
+```
+
+# 8,4 Validate the final models
+```{r}
+validate_heat_model <- function(data) {
+
+  data |>
+    dplyr::summarise(
+      posterior_distributions = n(),
+
+      unique_counties = n_distinct(fips),
+
+      county_months = sum(county_months),
+
+      total_births = sum(total_births),
+
+      missing_posterior = sum(
+        is.na(posterior_mean)
+      ),
+
+      invalid_posterior = sum(
+        posterior_mean < 0 |
+          posterior_mean > 1
+      ),
+
+      invalid_parameters = sum(
+        alpha_post <= 0 |
+          beta_post <= 0
+      ),
+
+      invalid_intervals = sum(
+        lower_95 > upper_95
+      )
+    )
+}
+
+validate_heat_model(posterior_p90)
+
+validate_heat_model(posterior_p95)
+```
+
+## also verifying that each county still has both exposure groups. 
+```{r}
+posterior_p90 |>
+  count(fips, name = "exposure_groups") |>
+  count(exposure_groups)
+
+posterior_p95 |>
+  count(fips, name = "exposure_groups") |>
+  count(exposure_groups)
+```
+
+# 8.5 Examine one county as an example
+```{r}
+posterior_p90 |>
+  filter(fips == "01003") |>
+  select(
+    county,
+    exposure,
+    county_months,
+    total_births,
+    total_preterm,
+    observed_rate,
+    posterior_mean,
+    lower_95,
+    upper_95
+  ) |>
+  as.data.frame()
+```
+
+```{r}
+posterior_p95 |>
+  filter(fips == "01003") |>
+  select(
+    county,
+    exposure,
+    county_months,
+    total_births,
+    total_preterm,
+    observed_rate,
+    posterior_mean,
+    lower_95,
+    upper_95
+  ) |>
+  as.data.frame()
+```
+
+## Interpretation
+Both percentile-specific conjugate models successfully
+estimated 1,146 posterior distributions across 573 counties.
+All counties retained observations in both exposure groups
+after excluding uncertain heatwave classifications.
+
+No missing or invalid posterior estimates, posterior
+parameters, or credible intervals were identified.
+
+Preliminary results demonstrate geographical variation
+in the association between heatwave exposure and preterm
+birth. Baldwin County exhibits lower posterior mean
+probabilities during exposed months, whereas Calhoun
+and Etowah counties exhibit higher probabilities.
+
+These preliminary differences motivate further analysis
+of posterior risk differences, risk ratios, and the
+posterior probability of increased preterm birth risk.
+
+# 9. Posterior comparison of heatwave associations
+
+### 9.1 Posterior Measures of Association
+
+For each county and percentile threshold, let $p_{i,1}$
+represent the preterm birth probability during exposed
+months and $p_{i,0}$ represent the probability during
+unexposed months.
+
+#### Risk Difference
+
+$$
+RD_i = p_{i,1}-p_{i,0}
+$$
+
+A positive risk difference indicates a higher preterm
+birth probability during heatwave-exposed months.
+
+#### Risk Ratio
+
+$$
+RR_i = \frac{p_{i,1}}{p_{i,0}}
+$$
+
+A risk ratio greater than one indicates a higher
+preterm birth probability during exposed months.
+
+#### Posterior Probability of Increased Risk
+
+$$
+P(RD_i>0\mid\mathbf{y})
+=
+P(p_{i,1}>p_{i,0}\mid\mathbf{y})
+$$
+
+This probability quantifies the posterior evidence
+supporting a positive association between heatwave
+exposure and preterm birth.
+
+#### Direct Posterior Simulation
+
+Since the individual posterior distributions are
+available analytically, independent samples can be
+generated directly from the Beta distributions.
+
+For each posterior draw $s$:
+
+$$
+p_{i,0}^{(s)}
+\sim \text{Beta}(\alpha_{i,0},\beta_{i,0})
+$$
+
+$$
+p_{i,1}^{(s)}
+\sim \text{Beta}(\alpha_{i,1},\beta_{i,1})
+$$
+
+The corresponding risk difference and risk ratio are:
+
+$$
+RD_i^{(s)}=p_{i,1}^{(s)}-p_{i,0}^{(s)}
+$$
+
+$$
+RR_i^{(s)}=\frac{p_{i,1}^{(s)}}{p_{i,0}^{(s)}}
+$$
+
+The posterior probability of increased risk is
+estimated as:
+
+$$
+\widehat{P}(RD_i>0\mid\mathbf{y})
+=
+\frac{1}{S}\sum_{s=1}^{S}
+I(RD_i^{(s)}>0)
+$$
+
+where $S$ represents the total number of posterior draws.
+
+# 9.2 Prepare the posterior data for comaprison
+```{r}
+prepare_comparison <- function(data) {
+
+  data |>
+    dplyr::select(
+      fips,
+      county,
+      exposure,
+      county_months,
+      total_births,
+      alpha_post,
+      beta_post,
+      posterior_mean
+    ) |>
+    pivot_wider(
+      names_from = exposure,
+      values_from = c(
+        county_months,
+        total_births,
+        alpha_post,
+        beta_post,
+        posterior_mean
+      ),
+      names_sep = "_"
+    )
+}
+```
+
+Applying the function to both models
+```{r}
+comparison_p90 <- prepare_comparison(posterior_p90)
+
+comparison_p95 <- prepare_comparison(posterior_p95)
+
+dim(comparison_p90)
+dim(comparison_p95)
+
+head(comparison_p90)
+```
+
+# 9.3 Creating the posterior simulation function
+```{r}
+simulate_heat_effect <- function(
+    alpha_0,
+    beta_0,
+    alpha_1,
+    beta_1,
+    n_draws = 20000
+) {
+
+  # Draw from the unexposed posterior
+  p0 <- rbeta(
+    n_draws,
+    shape1 = alpha_0,
+    shape2 = beta_0
+  )
+
+  # Draw from the exposed posterior
+  p1 <- rbeta(
+    n_draws,
+    shape1 = alpha_1,
+    shape2 = beta_1
+  )
+
+  # Calculate association measures
+  rd <- p1 - p0
+  rr <- p1 / p0
+
+  tibble(
+    rd_mean = mean(rd),
+    rd_median = median(rd),
+    rd_sd = sd(rd),
+
+    rd_lower_95 = quantile(rd, 0.025),
+    rd_upper_95 = quantile(rd, 0.975),
+
+    rr_mean = mean(rr),
+    rr_median = median(rr),
+
+    rr_lower_95 = quantile(rr, 0.025),
+    rr_upper_95 = quantile(rr, 0.975),
+
+    prob_increased_risk = mean(rd > 0),
+    prob_decreased_risk = mean(rd < 0)
+  )
+}
+```
+
+# 9.4 Apply the simulation to all counties
+```{r}
+estimate_county_effects <- function(data) {
+
+  data |>
+    dplyr::mutate(
+      effects = pmap(
+        list(
+          alpha_post_0,
+          beta_post_0,
+          alpha_post_1,
+          beta_post_1
+        ),
+        simulate_heat_effect
+      )
+    ) |>
+    unnest(effects) |>
+    dplyr::mutate(
+      rd_percentage_points = rd_mean * 100,
+
+      rd_lower_pp = rd_lower_95 * 100,
+
+      rd_upper_pp = rd_upper_95 * 100
+    )
+}
+```
+
+```{r}
+set.seed(618)
+
+effects_p90 <- estimate_county_effects(
+  comparison_p90
+)
+
+effects_p95 <- estimate_county_effects(
+  comparison_p95
+)
+
+dim(effects_p90)
+dim(effects_p95)
+```
+
+this above method is much simpler than fitting thousands of MCMC models. 
+
+# 9.6 Examine the results
+```{r}
+effects_p90 |>
+  dplyr::select(
+    county,
+    posterior_mean_0,
+    posterior_mean_1,
+    rd_percentage_points,
+    rd_lower_pp,
+    rd_upper_pp,
+    rr_mean,
+    rr_lower_95,
+    rr_upper_95,
+    prob_increased_risk
+  ) |>
+  head(10) |>
+  as.data.frame()
+```
+
+```{r}
+effects_p95 |>
+  dplyr::select(
+    county,
+    posterior_mean_0,
+    posterior_mean_1,
+    rd_percentage_points,
+    rd_lower_pp,
+    rd_upper_pp,
+    rr_mean,
+    rr_lower_95,
+    rr_upper_95,
+    prob_increased_risk
+  ) |>
+  head(10) |>
+  as.data.frame()
+```
+
+## Interpretation
+The posterior simulation successfully generated county-specific
+risk differences, risk ratios, credible intervals, and posterior
+probabilities of increased preterm birth risk for all 573 counties
+under both percentile definitions.
+
+The preliminary results demonstrate variation in the direction
+and magnitude of associations across counties. For example,
+Baldwin County exhibits negative posterior mean risk differences
+under both thresholds, whereas Calhoun and Etowah counties
+exhibit positive posterior mean risk differences.
+
+However, the 95% credible intervals for the first ten counties
+include zero, indicating uncertainty regarding the direction
+of their associations.
+
+These findings motivate a comprehensive examination of the
+posterior association estimates across all 573 counties rather
+than relying on individual county examples.
+
+# 10. Overall analysis of county-specific heatwave associations
+
+## 10.1 Combine the results
+```{r}
+effects_combined <- bind_rows(
+  effects_p90 |>
+    mutate(threshold = "P90"),
+
+  effects_p95 |>
+    mutate(threshold = "P95")
+)
+
+dim(effects_combined)
+
+effects_combined |>
+  count(threshold)
+```
+
+## 10.2 Classify the posterior associations
+
+```{r}
+effects_combined <- effects_combined |>
+  mutate(
+    association_direction = case_when(
+      rd_mean > 0 ~ "Positive",
+      rd_mean < 0 ~ "Negative",
+      TRUE ~ "Zero"
+    ),
+
+    posterior_evidence = case_when(
+      rd_lower_95 > 0 ~ "Credible Positive",
+      rd_upper_95 < 0 ~ "Credible Negative",
+      TRUE ~ "Uncertain"
+    )
+  )
+```
+
+```{r}
+effects_combined |>
+  count(threshold, association_direction)
+```
+
+```{r}
+effects_combined |>
+  count(threshold, posterior_evidence) |>
+  group_by(threshold) |>
+  mutate(
+    percentage = round(n / sum(n) * 100, 2)
+  ) |>
+  ungroup()
+```
+
+## 10.3 Summarize associatons across all counties
+```{r}
+overall_heat_summary <- effects_combined |>
+  group_by(threshold) |>
+  summarise(
+    total_counties = n_distinct(fips),
+
+    positive_counties = sum(rd_mean > 0),
+
+    negative_counties = sum(rd_mean < 0),
+
+    mean_rd_pp = mean(rd_percentage_points),
+
+    median_rd_pp = median(rd_percentage_points),
+
+    sd_rd_pp = sd(rd_percentage_points),
+
+    min_rd_pp = min(rd_percentage_points),
+
+    max_rd_pp = max(rd_percentage_points),
+
+    median_rr = median(rr_median),
+
+    mean_prob_increased =
+      mean(prob_increased_risk),
+
+    credible_positive =
+      sum(rd_lower_95 > 0),
+
+    credible_negative =
+      sum(rd_upper_95 < 0),
+
+    uncertain =
+      sum(rd_lower_95 <= 0 &
+            rd_upper_95 >= 0),
+
+    .groups = "drop"
+  )
+
+print(overall_heat_summary, width = Inf)
+```
+
+The reason we are calculating these statisitcs: the mean risk difference gives us an equally weighted avg. of the estimated county-level associations. every county contributes equally, regardless of its population size. 
+
+this is different from model 1A, where larger counties contributed more births to the pooled estimate. 
+
+also, mean_prob_increased represents the avg county-specific posterior probabiloty of increased risk. it is not the posterior probability that heatwaves increase risk nationally. 
+
+## 10.4 Viz the distribution of risk differences
+```{r}
+ggplot(
+  effects_combined,
+  aes(x = rd_percentage_points,
+      fill = threshold)
+) +
+  geom_histogram(
+    bins = 35,
+    color = "white",
+    alpha = 0.85
+  ) +
+  geom_vline(
+    xintercept = 0,
+    color = "red",
+    linetype = "dashed",
+    linewidth = 1
+  ) +
+  facet_wrap(~ threshold, ncol = 1) +
+  labs(
+    title = "Distribution of County-Specific Risk Differences",
+    subtitle = "Beta-Binomial conjugate analysis, 2016–2024",
+    x = "Posterior Mean Risk Difference (Percentage Points)",
+    y = "Number of Counties",
+    caption = "Positive values indicate higher estimated risk during heatwave-exposed months."
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+## 10.5 Viz the strenght of posterior evidence
+
+```{r}
+evidence_summary <- effects_combined |>
+  count(threshold, posterior_evidence) |>
+  group_by(threshold) |>
+  mutate(
+    percentage = n / sum(n) * 100
+  ) |>
+  ungroup()
+
+ggplot(
+  evidence_summary,
+  aes(
+    x = threshold,
+    y = percentage,
+    fill = posterior_evidence
+  )
+) +
+  geom_col(width = 0.6) +
+  geom_text(
+    aes(label = paste0(n, " counties")),
+    position = position_stack(vjust = 0.5),
+    size = 3.5,
+    check_overlap = TRUE
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Credible Positive" = "#D95F59",
+      "Credible Negative" = "#4682B4",
+      "Uncertain" = "#BDBDBD"
+    )
+  ) +
+  labs(
+    title = "Posterior Evidence of Heatwave Associations",
+    subtitle = "Comparison across 573 counties",
+    x = "Heatwave Percentile Threshold",
+    y = "Percentage of Counties",
+    fill = "Posterior Evidence"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+## 10.6 Compare consistency between P90 and P95
+this is imp because we want to understand how sensitive our findings are to the definition of a heatwave.
+
+```{r}
+threshold_comparison <- effects_p90 |>
+  select(
+    fips,
+    county,
+    rd_percentage_points,
+    prob_increased_risk
+  ) |>
+  inner_join(
+    effects_p95 |>
+      select(
+        fips,
+        county,
+        rd_percentage_points,
+        prob_increased_risk
+      ),
+    by = c("fips", "county"),
+    suffix = c("_p90", "_p95")
+  ) |>
+  mutate(
+    same_direction =
+      sign(rd_percentage_points_p90) ==
+      sign(rd_percentage_points_p95),
+
+    difference_pp =
+      rd_percentage_points_p95 -
+      rd_percentage_points_p90
+  )
+```
+
+```{r}
+threshold_comparison |>
+  summarise(
+    total_counties = n(),
+
+    same_direction_counties =
+      sum(same_direction),
+
+    different_direction_counties =
+      sum(!same_direction),
+
+    agreement_percentage =
+      mean(same_direction) * 100,
+
+    rd_correlation = cor(
+      rd_percentage_points_p90,
+      rd_percentage_points_p95
+    ),
+
+    mean_absolute_difference =
+      mean(abs(difference_pp))
+  )
+```
+
+## viz threshold agreement
+```{r}
+ggplot(
+  threshold_comparison,
+  aes(
+    x = rd_percentage_points_p90,
+    y = rd_percentage_points_p95,
+    color = same_direction
+  )
+) +
+  geom_point(alpha = 0.65, size = 2) +
+  geom_abline(
+    intercept = 0,
+    slope = 1,
+    linetype = "dashed",
+    color = "black"
+  ) +
+  geom_hline(yintercept = 0, color = "grey60") +
+  geom_vline(xintercept = 0, color = "grey60") +
+  scale_color_manual(
+    values = c(
+      "TRUE" = "steelblue",
+      "FALSE" = "tomato"
+    ),
+    labels = c(
+      "TRUE" = "Same Direction",
+      "FALSE" = "Different Direction"
+    )
+  ) +
+  coord_equal() +
+  labs(
+    title = "Consistency of Heatwave Associations",
+    subtitle = "Comparison of P90 and P95 county-level estimates",
+    x = "P90 Risk Difference (Percentage Points)",
+    y = "P95 Risk Difference (Percentage Points)",
+    color = "Association Agreement"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+## Interpretation:
+The county-specific conjugate analysis revealed no consistent
+positive association between heatwave exposure and preterm
+birth across the 573 counties.
+
+Under the P90 definition, 286 counties exhibited positive
+posterior mean risk differences, while 287 exhibited negative
+risk differences. Under the P95 definition, 262 counties
+exhibited positive associations and 311 exhibited negative
+associations.
+
+The mean risk differences were 0.0189 and -0.0371 percentage
+points for P90 and P95, respectively. The median risk ratios
+were approximately one under both definitions, indicating
+small differences in estimated preterm birth probabilities.
+
+Furthermore, 93.54% of counties under P90 and 92.50% under
+P95 had 95% credible intervals containing zero, indicating
+substantial uncertainty regarding county-specific associations.
+
+The comparison between percentile definitions revealed
+73.12% directional agreement and a moderate positive
+correlation of 0.576 between posterior mean risk differences.
+
+Overall, the results suggest geographical variation but
+limited evidence of a systematic positive association under
+the unadjusted conjugate modeling framework.
+
+These findings should not be interpreted as evidence of
+the absence of a heat-related effect, since the model does
+not account for seasonal confounding, temporal dependence,
+continuous exposure intensity, or suppressed outcomes.
+
+# 11. Model robustness and diagnostic assessment
+
+## 11.1 Investigate extreme posterior estimates
+first identifying the counties with the largest absolute risk difference. 
+
+```{r}
+extreme_counties <- effects_combined |>
+  group_by(threshold) |>
+  slice_max(
+    order_by = abs(rd_percentage_points),
+    n = 5,
+    with_ties = FALSE
+  ) |>
+  ungroup() |>
+  select(
+    threshold,
+    fips,
+    county,
+    county_months_0,
+    county_months_1,
+    total_births_0,
+    total_births_1,
+    posterior_mean_0,
+    posterior_mean_1,
+    rd_percentage_points,
+    rd_lower_pp,
+    rd_upper_pp,
+    prob_increased_risk
+  )
+
+print(extreme_counties, width = Inf)
+```
+
+## 11.2 Examine the most extreme P90 county
+```{r}
+extreme_county <- effects_p90 |>
+  slice_max(
+    order_by = abs(rd_percentage_points),
+    n = 1,
+    with_ties = FALSE
+  )
+
+extreme_county |>
+  as.data.frame()
+```
+
+Now examining its original monthly observations
+```{r}
+extreme_fips <- extreme_county$fips
+
+births_heat_model |>
+  filter(fips == extreme_fips) |>
+  select(
+    county,
+    year,
+    month,
+    births,
+    preterm,
+    rate,
+    heatwave_days_p90,
+    heatwave_days_p95,
+    exposure_p90,
+    exposure_p95
+  ) |>
+  arrange(year, month) |>
+  as.data.frame()
+```
+
+this will help determine whether the extreme estimate is associated with a small number of births, imbalanced exposure groups, unusual preterm birth rates or outcome suppression. 
+
+## 11.3 Assess the influence of the outlier
+```{r}
+outlier_sensitivity <- bind_rows(
+
+  effects_p90 |>
+    mutate(analysis = "All Counties"),
+
+  effects_p90 |>
+    filter(fips != extreme_fips) |>
+    mutate(analysis = "Excluding Extreme County")
+
+) |>
+  group_by(analysis) |>
+  summarise(
+    counties = n(),
+    mean_rd_pp = mean(rd_percentage_points),
+    median_rd_pp = median(rd_percentage_points),
+    sd_rd_pp = sd(rd_percentage_points),
+    .groups = "drop"
+  )
+
+print(outlier_sensitivity, width = Inf)
+```
+
+also examining whether the extreme county influences the correlation between P90 and P95.
+```{r}
+threshold_comparison |>
+  filter(fips != extreme_fips) |>
+  summarise(
+    counties = n(),
+
+    rd_correlation = cor(
+      rd_percentage_points_p90,
+      rd_percentage_points_p95
+    ),
+
+    agreement_percentage =
+      mean(same_direction) * 100,
+
+    mean_absolute_difference =
+      mean(abs(difference_pp))
+  )
+```
+
+## Interpretation
+Tompkins County, New York, exhibited the largest posterior
+mean risk difference under the P90 definition, at approximately
+10.575 percentage points.
+
+Further investigation revealed that the county had only five
+fully observed county-month records, including four exposed
+months and one unexposed month. The single unexposed month
+recorded zero preterm births among 60 total births.
+
+The extreme estimate is therefore associated with sparse
+observations and an imbalanced exposure distribution.
+
+Additionally, the unexposed posterior distribution was
+Beta(1,61), resulting in an infinite theoretical posterior
+mean risk ratio. Consequently, the posterior median risk
+ratio is preferred as a more stable summary measure.
+
+Excluding Tompkins County reduced the mean P90 risk difference
+from 0.0189 to 0.000460 percentage points, while the median
+remained practically unchanged.
+
+The county was retained in the primary analysis, and its
+exclusion was considered only as a sensitivity analysis.
+
+Overall, the outlier investigation demonstrates the importance
+of examining sample sizes, exposure balance, and posterior
+distribution properties when interpreting county-specific
+associations.
+
+# 12. County Level prior senstivity analysis
+
+## 12.1 fit all four priors using our existing function
+```{r}
+county_priors <- tibble(
+  prior = c(
+    "Uniform",
+    "Jeffreys",
+    "Weakly Informative",
+    "More Informative"
+  ),
+  alpha_prior = c(1, 0.5, 2, 10),
+  beta_prior = c(1, 0.5, 18, 90)
+)
+
+county_priors
+```
+
+function to apply all four priors.
+```{r}
+fit_county_prior_sensitivity <- function(
+    data,
+    exposure_variable
+) {
+
+  pmap_dfr(
+    county_priors,
+
+    function(prior, alpha_prior, beta_prior) {
+
+      fit_heat_conjugate(
+        data = data,
+        exposure_variable = exposure_variable,
+        alpha_prior = alpha_prior,
+        beta_prior = beta_prior
+      ) |>
+        mutate(
+          prior = prior,
+          alpha_prior = alpha_prior,
+          beta_prior = beta_prior
+        )
+    }
+  )
+}
+```
+
+```{r}
+sensitivity_p90 <- fit_county_prior_sensitivity(
+  births_heat_model,
+  "exposure_p90"
+)
+
+sensitivity_p95 <- fit_county_prior_sensitivity(
+  births_heat_model,
+  "exposure_p95"
+)
+
+dim(sensitivity_p90)
+dim(sensitivity_p95)
+```
+
+## 12.2 Calculate risk difference under each prior
+$$
+E[RD_i\mid\mathbf]
+E[p_\mid\mathbf]
+E[p_\mid\mathbf]
+$$
+
+```{r}
+calculate_prior_rd <- function(data) {
+
+  data |>
+    select(
+      fips,
+      county,
+      prior,
+      exposure,
+      posterior_mean
+    ) |>
+    pivot_wider(
+      names_from = exposure,
+      values_from = posterior_mean,
+      names_prefix = "p_"
+    ) |>
+    mutate(
+      rd_mean = p_1 - p_0,
+      rd_pp = rd_mean * 100
+    )
+}
+```
+
+```{r}
+prior_rd_p90 <- calculate_prior_rd(
+  sensitivity_p90
+)
+
+prior_rd_p95 <- calculate_prior_rd(
+  sensitivity_p95
+)
+
+prior_rd_combined <- bind_rows(
+  prior_rd_p90 |>
+    mutate(threshold = "P90"),
+
+  prior_rd_p95 |>
+    mutate(threshold = "P95")
+)
+
+dim(prior_rd_combined)
+```
+
+## Examine prior sensitivity for tompkins county
+
+```{r}
+prior_rd_combined |>
+  filter(fips == "36109") |>
+  select(
+    threshold,
+    prior,
+    p_0,
+    p_1,
+    rd_pp
+  ) |>
+  as.data.frame()
+```
+this will help us understand how much the extreme estimate changes when we introduce prior info. 
+
+Viz the differences
+```{r}
+prior_rd_combined |>
+  filter(fips == "36109") |>
+  mutate(
+    prior = factor(
+      prior,
+      levels = c(
+        "Uniform",
+        "Jeffreys",
+        "Weakly Informative",
+        "More Informative"
+      )
+    )
+  ) |>
+  ggplot(
+    aes(
+      x = prior,
+      y = rd_pp,
+      fill = threshold
+    )
+  ) +
+  geom_col(
+    position = "dodge",
+    width = 0.7
+  ) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed"
+  ) +
+  labs(
+    title = "Prior Sensitivity in Tompkins County",
+    subtitle = "Comparison of four Beta prior specifications",
+    x = "Prior Distribution",
+    y = "Posterior Mean Risk Difference (Percentage Points)",
+    fill = "Threshold"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(
+      angle = 20,
+      hjust = 1
+    ),
+    legend.position = "bottom"
+  )
+```
+## 12.4 Assess prior senstivity across all counties
+```{r}
+county_prior_comparison <- prior_rd_combined |>
+  select(
+    fips,
+    county,
+    threshold,
+    prior,
+    rd_pp
+  ) |>
+  pivot_wider(
+    names_from = prior,
+    values_from = rd_pp
+  ) |>
+  mutate(
+    diff_jeffreys =
+      Jeffreys - Uniform,
+
+    diff_weak =
+      `Weakly Informative` - Uniform,
+
+    diff_informative =
+      `More Informative` - Uniform
+  )
+```
+
+summarize the changes relative to the uniform prior.
+```{r}
+county_prior_comparison |>
+  group_by(threshold) |>
+  summarise(
+    counties = n(),
+
+    mean_abs_diff_jeffreys =
+      mean(abs(diff_jeffreys)),
+
+    mean_abs_diff_weak =
+      mean(abs(diff_weak)),
+
+    mean_abs_diff_informative =
+      mean(abs(diff_informative)),
+
+    max_abs_diff_jeffreys =
+      max(abs(diff_jeffreys)),
+
+    max_abs_diff_weak =
+      max(abs(diff_weak)),
+
+    max_abs_diff_informative =
+      max(abs(diff_informative)),
+
+    .groups = "drop"
+  ) |>
+  print(width = Inf)
+```
+
+## Interpretation
+The county-level prior sensitivity analysis evaluated the
+robustness of posterior mean risk differences under four
+alternative Beta prior specifications.
+
+Across the 573 counties, the average absolute changes in
+posterior mean risk differences were small. Even under the
+more informative Beta(10,90) prior, the mean absolute changes
+were only 0.0333 and 0.0225 percentage points for P90 and P95,
+respectively.
+
+However, Tompkins County demonstrated substantial sensitivity
+to prior specification due to its limited observed data.
+Under the P90 definition, the posterior mean risk difference
+decreased from 10.55 percentage points with the uniform prior
+to 5.11 percentage points with the more informative prior,
+representing a reduction of approximately 51.6%.
+
+This illustrates Bayesian shrinkage toward the prior mean,
+particularly when the observed sample size is small.
+
+Overall, the county-specific posterior mean risk differences
+were relatively robust to prior selection, although counties
+with sparse observations exhibited greater sensitivity.
+
+The uniform prior was retained for the primary analysis,
+while the alternative priors were used to assess robustness.
+The priors centered at 10% were illustrative sensitivity
+specifications rather than externally validated priors.
+
+# 13. Incorporating suppressed preterm birth counts
+
+# ### Modeling Assumption for Suppressed Outcomes
+
+The suppression-aware analysis is conducted as a sensitivity analysis under the assumption that suppressed preterm birth counts represent integer values between 1 and 9. Rather than imputing a specific count, the model incorporates the probability of observing an outcome within this interval through an interval-based likelihood.
+
+Recorded zero outcomes are retained as provided in the original processed dataset. No additional recoding or imputation is performed. Since the exact suppression and preprocessing mechanisms have not been independently verified, the resulting posterior estimates should be interpreted conditionally on these assumptions.
+
+The complete-case conjugate analysis remains the primary baseline, while the suppression-aware extension evaluates the sensitivity of county-specific associations to the inclusion of partially observed outcomes.
+
+
+## 13.1 investigating the original data
+```{r}
+data_path <- if (
+  file.exists("../data/processed/births_heat_county_month.csv")
+) {
+  "../data/processed/births_heat_county_month.csv"
+} else {
+  "data/processed/births_heat_county_month.csv"
+}
+
+births_heat_full <- read_csv(
+  data_path,
+  col_types = cols(fips = col_character()),
+  show_col_types = FALSE
+) |>
+  filter(!unidentified) |>
+  mutate(
+    exposure_p90 = case_when(
+      heatwave_days_p90 > 0 ~ 1L,
+      unknown_heatwave_days_p90 > 0 ~ NA_integer_,
+      TRUE ~ 0L
+    ),
+    exposure_p95 = case_when(
+      heatwave_days_p95 > 0 ~ 1L,
+      unknown_heatwave_days_p95 > 0 ~ NA_integer_,
+      TRUE ~ 0L
+    )
+  )
+
+dim(births_heat_full)
+glimpse(births_heat_full)
+```
+
+```{r}
+# Examine the suppression patterns
+suppression_summary <- births_heat_full |>
+  group_by(preterm_suppr) |>
+  summarise(
+    county_months = n(),
+    total_births = sum(births),
+    mean_births = mean(births),
+    median_births = median(births),
+    min_births = min(births),
+    max_births = max(births),
+    missing_preterm = sum(is.na(preterm)),
+    zero_preterm = sum(preterm == 0, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+print(suppression_summary, width = Inf)
+```
+
+validate the data
+```{r}
+stopifnot(
+  !anyNA(births_heat_full$preterm_suppr),
+  !anyNA(births_heat_full$births),
+  all(births_heat_full$births > 0),
+  all(
+    is.na(births_heat_full$preterm) ==
+      births_heat_full$preterm_suppr
+  ),
+  all(
+    births_heat_full$preterm >= 0,
+    na.rm = TRUE
+  ),
+  all(
+    births_heat_full$preterm <= births_heat_full$births,
+    na.rm = TRUE
+  )
+)
+```
+
+## 13.2 investiagte the suppression in tompkins county
+
+```{r}
+tompkins_full <- births_heat_full |>
+  filter(fips == "36109")
+
+dim(tompkins_full)
+
+tompkins_summary <- tompkins_full |>
+  group_by(preterm_suppr) |>
+  summarise(
+    county_months = n(),
+    total_births = sum(births),
+    observed_preterm = sum(preterm, na.rm = TRUE),
+    missing_preterm = sum(is.na(preterm)),
+    zero_preterm = sum(preterm == 0, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+print(tompkins_summary, width = Inf)
+```
+
+examine suppression by exposure group
+```{r}
+tompkins_full |>
+  group_by(exposure_p90, preterm_suppr) |>
+  summarise(
+    county_months = n(),
+    total_births = sum(births),
+    .groups = "drop"
+  )
+```
+
+```{r}
+tompkins_full |>
+  group_by(exposure_p95, preterm_suppr) |>
+  summarise(
+    county_months = n(),
+    total_births = sum(births),
+    .groups = "drop"
+  )
+```
+vis the observed and suppressed records
+```{r}
+tompkins_full |>
+  mutate(
+    date = make_date(year, month, 1),
+    outcome_status = if_else(
+      preterm_suppr,
+      "Suppressed",
+      "Observed"
+    )
+  ) |>
+  ggplot(
+    aes(
+      x = date,
+      y = births,
+      fill = outcome_status
+    )
+  ) +
+  geom_col() +
+  scale_fill_manual(
+    values = c(
+      "Observed" = "steelblue",
+      "Suppressed" = "orange"
+    )
+  ) +
+  labs(
+    title = "Outcome Suppression in Tompkins County",
+    subtitle = "Monthly birth records, 2016–2024",
+    x = "Year",
+    y = "Total Births",
+    fill = "Outcome Status"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+this will help us understand why tompkins county produced such an extreme estimate in the complete-case analysis. 
+
+## 13.3 examine suppression across heatwave exposure groups
+we also want to investigate whether suppression occurs disproportionately in exposed or unexposed months.
+
+```{r}
+suppression_by_exposure <- births_heat_full |>
+  pivot_longer(
+    cols = c(exposure_p90, exposure_p95),
+    names_to = "threshold",
+    values_to = "exposure"
+  ) |>
+  filter(!is.na(exposure)) |>
+  mutate(
+    threshold = recode(
+      threshold,
+      exposure_p90 = "P90",
+      exposure_p95 = "P95"
+    ),
+    exposure = if_else(
+      exposure == 1,
+      "Exposed",
+      "Unexposed"
+    )
+  ) |>
+  group_by(threshold, exposure) |>
+  summarise(
+    county_months = n(),
+    suppressed = sum(preterm_suppr),
+    observed = sum(!preterm_suppr),
+    suppression_percentage =
+      100 * mean(preterm_suppr),
+    .groups = "drop"
+  )
+
+print(suppression_by_exposure, width = Inf)
+```
+
+```{r}
+ggplot(
+  suppression_by_exposure,
+  aes(
+    x = threshold,
+    y = suppression_percentage,
+    fill = exposure
+  )
+) +
+  geom_col(
+    position = position_dodge(width = 0.8),
+    width = 0.7
+  ) +
+  geom_text(
+    aes(
+      label = paste0(
+        round(suppression_percentage, 2), "%"
+      )
+    ),
+    position = position_dodge(width = 0.8),
+    vjust = -0.5
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Suppression by Heatwave Exposure",
+    subtitle = "Comparison of P90 and P95 definitions",
+    x = "Heatwave Threshold",
+    y = "Suppressed Observations (%)",
+    fill = "Exposure Status"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+## 13.4. Suppression-Aware Likelihood
+
+Let $Y_{it}$ denote the number of preterm births in county
+$i$ during month-year $t$, and let $n_{it}$ denote the total
+number of births.
+
+Conditional on the county-specific exposure probability,
+we assume:
+
+$$
+Y_{it} \mid p_{ih}, n_{it}
+\sim \text{Binomial}(n_{it},p_{ih})
+$$
+
+For fully observed outcomes, the likelihood contribution is:
+
+$$
+L_{it}(p_{ih}) =
+\binom{n_{it}}{y_{it}}
+p_{ih}^{y_{it}}
+(1-p_{ih})^{n_{it}-y_{it}}
+$$
+
+For suppressed observations, assuming suppression corresponds
+to counts between 1 and 9, the likelihood contribution is:
+
+$$
+L_{it}(p_{ih}) =
+\sum_{k=1}^{\min(9,n_{it})}
+\binom{n_{it}}{k}
+p_{ih}^{k}
+(1-p_{ih})^{n_{it}-k}
+$$
+
+Let $\mathcal{O}_{ih}$ represent the observed records and
+$\mathcal{S}_{ih}$ represent the suppressed records.
+
+The combined likelihood is:
+
+$$
+L(p_{ih}) =
+\prod_{t \in \mathcal{O}_{ih}}
+P(Y_{it}=y_{it}\mid n_{it},p_{ih})
+\prod_{t \in \mathcal{S}_{ih}}
+P(1\leq Y_{it}\leq9\mid n_{it},p_{ih})
+$$
+
+Using a Beta prior:
+
+$$
+p_{ih}\sim\text{Beta}(\alpha,\beta)
+$$
+
+the posterior distribution becomes:
+
+$$
+\pi(p_{ih}\mid\text{data})
+\propto
+p_{ih}^{\alpha-1}(1-p_{ih})^{\beta-1}
+L(p_{ih})
+$$
+
+The interval likelihood prevents the posterior from having
+a single closed-form Beta distribution. Therefore, numerical
+integration is used to approximate the posterior distribution.
+
+## 13.5 Construct the suppression aware posterior function
+We will use a grid of possible preterm birth probabilities and evaluate the posterior density at each grid point.
+
+The calculation is performed on the log scale to avoid numerical underflow.
+
+```{r}
+fit_suppressed_posterior <- function(
+    data,
+    alpha_prior = 1,
+    beta_prior = 1,
+    lower_count = 1,
+    upper_count = 9,
+    grid_size = 4000
+) {
+
+  observed <- data |>
+    filter(!preterm_suppr)
+
+  suppressed <- data |>
+    filter(preterm_suppr)
+
+  y_obs <- sum(observed$preterm)
+  n_obs <- sum(observed$births)
+
+  stopifnot(
+    all(suppressed$births >= lower_count)
+  )
+
+  # Posterior based on observed outcomes only
+  alpha_obs <- alpha_prior + y_obs
+  beta_obs <- beta_prior + n_obs - y_obs
+
+  # Adaptive grid covering the possible posterior region
+  y_min <- y_obs +
+    nrow(suppressed) * lower_count
+
+  y_max <- y_obs +
+    sum(pmin(upper_count, suppressed$births))
+
+  n_total <- sum(data$births)
+
+  grid_lower <- qbeta(
+    1e-9,
+    alpha_prior + y_min,
+    beta_prior + n_total - y_min
+  )
+
+  grid_upper <- qbeta(
+    1 - 1e-9,
+    alpha_prior + y_max,
+    beta_prior + n_total - y_max
+  )
+
+  p_grid <- seq(
+    grid_lower,
+    grid_upper,
+    length.out = grid_size
+  )
+
+  # Contribution from observed outcomes and prior
+  log_posterior <- dbeta(
+    p_grid,
+    shape1 = alpha_obs,
+    shape2 = beta_obs,
+    log = TRUE
+  )
+
+  # Contribution from suppressed outcomes
+  if (nrow(suppressed) > 0) {
+
+    for (n in suppressed$births) {
+
+      possible_counts <- lower_count:min(
+        upper_count, n
+      )
+
+      log_terms <- vapply(
+        possible_counts,
+        function(k) {
+          dbinom(
+            k,
+            size = n,
+            prob = p_grid,
+            log = TRUE
+          )
+        },
+        numeric(length(p_grid))
+      )
+
+      # Stable log-sum-exp calculation
+      max_log <- apply(log_terms, 1, max)
+
+      log_interval <- max_log +
+        log(
+          rowSums(
+            exp(log_terms - max_log)
+          )
+        )
+
+      log_posterior <- log_posterior +
+        log_interval
+    }
+  }
+
+  # Normalize the posterior using trapezoidal weights
+  weights <- exp(
+    log_posterior - max(log_posterior)
+  )
+
+  weights[c(1, length(weights))] <-
+    weights[c(1, length(weights))] / 2
+
+  weights <- weights / sum(weights)
+
+  tibble(
+    p = p_grid,
+    posterior_weight = weights
+  )
+}
+```
+
+For every possible probability \(p\), it calculates how compatible that probability is with both the observed and suppressed records.
+
+It then normalizes the resulting weights to approximate the posterior distribution.
+
+## 13.6 test the function on tompkins county
+```{r}
+tompkins_p90_unexposed <- tompkins_full |>
+  filter(exposure_p90 == 0)
+
+tompkins_p90_exposed <- tompkins_full |>
+  filter(exposure_p90 == 1)
+
+tompkins_post_0 <- fit_suppressed_posterior(
+  tompkins_p90_unexposed
+)
+
+tompkins_post_1 <- fit_suppressed_posterior(
+  tompkins_p90_exposed
+)
+
+head(tompkins_post_0)
+head(tompkins_post_1)
+
+sum(tompkins_post_0$posterior_weight)
+sum(tompkins_post_1$posterior_weight)
+```
+
+create a posterior summary function
+```{r}
+summarise_grid_posterior <- function(posterior) {
+
+  p <- posterior$p
+  w <- posterior$posterior_weight
+
+  posterior_mean <- sum(p * w)
+
+  posterior_sd <- sqrt(
+    sum(w * (p - posterior_mean)^2)
+  )
+
+  cumulative <- cumsum(w)
+
+  grid_quantile <- function(prob) {
+    p[which(cumulative >= prob)[1]]
+  }
+
+  tibble(
+    posterior_mean = posterior_mean,
+    posterior_sd = posterior_sd,
+    posterior_median = grid_quantile(0.50),
+    lower_95 = grid_quantile(0.025),
+    upper_95 = grid_quantile(0.975)
+  )
+}
+```
+
+```{r}
+tompkins_adjusted_summary <- bind_rows(
+
+  summarise_grid_posterior(
+    tompkins_post_0
+  ) |>
+    mutate(exposure = "Unexposed"),
+
+  summarise_grid_posterior(
+    tompkins_post_1
+  ) |>
+    mutate(exposure = "Exposed")
+
+)
+
+print(tompkins_adjusted_summary, width = Inf)
+```
+
+viz the suppression aware posteror
+```{r}
+tompkins_posterior_plot <- bind_rows(
+
+  tompkins_post_0 |>
+    mutate(exposure = "Unexposed"),
+
+  tompkins_post_1 |>
+    mutate(exposure = "Exposed")
+
+) |>
+  group_by(exposure) |>
+  mutate(
+    density = posterior_weight / (p[2] - p[1])
+  ) |>
+  ungroup()
+
+ggplot(
+  tompkins_posterior_plot,
+  aes(
+    x = p,
+    y = density,
+    color = exposure,
+    fill = exposure
+  )
+) +
+  geom_area(
+    alpha = 0.2,
+    position = "identity"
+  ) +
+  geom_line(linewidth = 1) +
+  scale_x_continuous(
+    labels = scales::label_percent()
+  ) +
+  labs(
+    title = "Suppression-Aware Posterior Distributions",
+    subtitle = "Tompkins County, P90 heatwave definition",
+    x = "Probability of Preterm Birth",
+    y = "Posterior Density",
+    color = "Exposure",
+    fill = "Exposure"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+## 13.7 apply the suppression-aware model to all counties
+```{r}
+fit_all_suppressed <- function(
+    data,
+    exposure_variable,
+    grid_size = 4000,
+    n_draws = 20000
+) {
+
+  data |>
+    mutate(
+      exposure = .data[[exposure_variable]]
+    ) |>
+    filter(!is.na(exposure)) |>
+    group_by(fips, county) |>
+    filter(n_distinct(exposure) == 2) |>
+    group_modify(function(.x, .y) {
+
+      data_0 <- .x |>
+        filter(exposure == 0)
+
+      data_1 <- .x |>
+        filter(exposure == 1)
+
+      post_0 <- fit_suppressed_posterior(
+        data_0,
+        grid_size = grid_size
+      )
+
+      post_1 <- fit_suppressed_posterior(
+        data_1,
+        grid_size = grid_size
+      )
+
+      # Independent draws from approximated posteriors
+      p0 <- sample(
+        post_0$p,
+        size = n_draws,
+        replace = TRUE,
+        prob = post_0$posterior_weight
+      )
+
+      p1 <- sample(
+        post_1$p,
+        size = n_draws,
+        replace = TRUE,
+        prob = post_1$posterior_weight
+      )
+
+      rd <- p1 - p0
+      rr <- p1 / p0
+
+      mean_0 <- sum(
+        post_0$p * post_0$posterior_weight
+      )
+
+      mean_1 <- sum(
+        post_1$p * post_1$posterior_weight
+      )
+
+      tibble(
+        county_months_0 = nrow(data_0),
+        county_months_1 = nrow(data_1),
+
+        total_births_0 = sum(data_0$births),
+        total_births_1 = sum(data_1$births),
+
+        suppressed_0 = sum(data_0$preterm_suppr),
+        suppressed_1 = sum(data_1$preterm_suppr),
+
+        posterior_mean_0 = mean_0,
+        posterior_mean_1 = mean_1,
+
+        rd_percentage_points =
+          100 * (mean_1 - mean_0),
+
+        rd_lower_pp = 100 * quantile(
+          rd, 0.025, names = FALSE
+        ),
+
+        rd_upper_pp = 100 * quantile(
+          rd, 0.975, names = FALSE
+        ),
+
+        rr_median = median(rr),
+
+        rr_lower_95 = quantile(
+          rr, 0.025, names = FALSE
+        ),
+
+        rr_upper_95 = quantile(
+          rr, 0.975, names = FALSE
+        ),
+
+        prob_increased_risk = mean(rd > 0)
+      )
+
+    }) |>
+    ungroup()
+}
+```
+
+```{r}
+set.seed(618)
+
+suppressed_effects_p90 <- fit_all_suppressed(
+  births_heat_full,
+  exposure_variable = "exposure_p90"
+)
+
+dim(suppressed_effects_p90)
+head(suppressed_effects_p90)
+```
+
+```{r}
+set.seed(619)
+
+suppressed_effects_p95 <- fit_all_suppressed(
+  births_heat_full,
+  exposure_variable = "exposure_p95"
+)
+
+dim(suppressed_effects_p95)
+head(suppressed_effects_p95)
+```
+
+combining both models
+```{r}
+suppressed_effects_combined <- bind_rows(
+
+  suppressed_effects_p90 |>
+    mutate(threshold = "P90"),
+
+  suppressed_effects_p95 |>
+    mutate(threshold = "P95")
+
+) |>
+  mutate(
+    posterior_evidence = case_when(
+      rd_lower_pp > 0 ~ "Credible Positive",
+      rd_upper_pp < 0 ~ "Credible Negative",
+      TRUE ~ "Uncertain"
+    )
+  )
+
+dim(suppressed_effects_combined)
+
+suppressed_effects_combined |>
+  count(threshold, posterior_evidence)
+```
+
+## 13.8 Validate numerical posterior estimation
+
+validation against the exact conjugate posterior: When no suppressed observations are present, our numerical posterior should reproduce the analytical Beta posterior.
+
+```{r}
+validation_data <- births_heat_full |>
+  filter(
+    fips == "01003",
+    exposure_p90 == 0,
+    !preterm_suppr
+  )
+
+alpha_exact <- 1 + sum(
+  validation_data$preterm
+)
+
+beta_exact <- 1 + sum(
+  validation_data$births -
+    validation_data$preterm
+)
+
+exact_mean <- alpha_exact /
+  (alpha_exact + beta_exact)
+
+numerical_posterior <- fit_suppressed_posterior(
+  validation_data
+)
+
+numerical_mean <- sum(
+  numerical_posterior$p *
+    numerical_posterior$posterior_weight
+)
+
+tibble(
+  exact_mean = exact_mean,
+  numerical_mean = numerical_mean,
+  absolute_difference = abs(
+    exact_mean - numerical_mean
+  )
+)
+```
+
+Grid resolution sensitivity
+```{r}
+grid_validation <- map_dfr(
+  c(1000, 2000, 4000, 8000),
+  function(g) {
+
+    posterior <- fit_suppressed_posterior(
+      tompkins_p90_unexposed,
+      grid_size = g
+    )
+
+    summarise_grid_posterior(posterior) |>
+      mutate(grid_size = g)
+  }
+)
+
+print(grid_validation, width = Inf)
+```
+## 13.9 Compare complete-case and suppression-aware models
+```{r}
+suppression_comparison <- effects_combined |>
+  select(
+    fips,
+    county,
+    threshold,
+    rd_percentage_points,
+    rd_lower_pp,
+    rd_upper_pp,
+    prob_increased_risk
+  ) |>
+  inner_join(
+    suppressed_effects_combined |>
+      select(
+        fips,
+        threshold,
+        rd_percentage_points,
+        rd_lower_pp,
+        rd_upper_pp,
+        prob_increased_risk
+      ),
+    by = c("fips", "threshold"),
+    suffix = c("_complete", "_adjusted")
+  ) |>
+  mutate(
+    rd_change =
+      rd_percentage_points_adjusted -
+      rd_percentage_points_complete,
+
+    same_direction =
+      sign(rd_percentage_points_complete) ==
+      sign(rd_percentage_points_adjusted)
+  )
+
+dim(suppression_comparison)
+```
+
+overall comparison
+```{r}
+suppression_comparison_summary <-
+  suppression_comparison |>
+  group_by(threshold) |>
+  summarise(
+    counties = n(),
+
+    mean_rd_complete =
+      mean(rd_percentage_points_complete),
+
+    mean_rd_adjusted =
+      mean(rd_percentage_points_adjusted),
+
+    median_rd_complete =
+      median(rd_percentage_points_complete),
+
+    median_rd_adjusted =
+      median(rd_percentage_points_adjusted),
+
+    mean_absolute_change =
+      mean(abs(rd_change)),
+
+    max_absolute_change =
+      max(abs(rd_change)),
+
+    direction_agreement =
+      100 * mean(same_direction),
+
+    correlation = cor(
+      rd_percentage_points_complete,
+      rd_percentage_points_adjusted
+    ),
+
+    .groups = "drop"
+  )
+
+print(
+  suppression_comparison_summary,
+  width = Inf
+)
+```
+
+revisit tompkins c.
+```{r}
+suppression_comparison |>
+  filter(fips == "36109") |>
+  select(
+    county,
+    threshold,
+    rd_percentage_points_complete,
+    rd_percentage_points_adjusted,
+    rd_change,
+    prob_increased_risk_complete,
+    prob_increased_risk_adjusted
+  ) |>
+  as.data.frame()
+```
+
+## 13.10 viz the impacts of suppression
+Graph 1 - Complete-case versus suppression-aware estimates
+```{r}
+ggplot(
+  suppression_comparison,
+  aes(
+    x = rd_percentage_points_complete,
+    y = rd_percentage_points_adjusted,
+    color = same_direction
+  )
+) +
+  geom_point(alpha = 0.65, size = 2) +
+  geom_abline(
+    slope = 1,
+    intercept = 0,
+    linetype = "dashed"
+  ) +
+  geom_hline(
+    yintercept = 0,
+    color = "grey60"
+  ) +
+  geom_vline(
+    xintercept = 0,
+    color = "grey60"
+  ) +
+  facet_wrap(~threshold) +
+  scale_color_manual(
+    values = c(
+      "TRUE" = "steelblue",
+      "FALSE" = "tomato"
+    ),
+    labels = c(
+      "FALSE" = "Different Direction",
+      "TRUE" = "Same Direction"
+    )
+  ) +
+  labs(
+    title = "Impact of Incorporating Suppressed Outcomes",
+    subtitle = "Complete-case versus suppression-aware estimates",
+    x = "Complete-Case Risk Difference (pp)",
+    y = "Suppression-Aware Risk Difference (pp)",
+    color = "Agreement"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+Graph 2 - Distribution of risk differences
+```{r}
+suppression_comparison |>
+  select(
+    fips,
+    threshold,
+    rd_percentage_points_complete,
+    rd_percentage_points_adjusted
+  ) |>
+  pivot_longer(
+    cols = starts_with("rd_percentage_points"),
+    names_to = "model",
+    values_to = "rd_pp"
+  ) |>
+  mutate(
+    model = recode(
+      model,
+      rd_percentage_points_complete =
+        "Complete Case",
+      rd_percentage_points_adjusted =
+        "Suppression Aware"
+    )
+  ) |>
+  ggplot(
+    aes(
+      x = rd_pp,
+      color = model,
+      fill = model
+    )
+  ) +
+  geom_density(alpha = 0.2) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed"
+  ) +
+  facet_wrap(~threshold) +
+  labs(
+    title = "Sensitivity to Outcome Suppression",
+    subtitle = "Distribution of county-specific risk differences",
+    x = "Posterior Mean Risk Difference (pp)",
+    y = "Density",
+    color = "Model",
+    fill = "Model"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+Graph 3 - Compare posterior evidence
+```{r}
+evidence_comparison <- bind_rows(
+
+  suppression_comparison |>
+    transmute(
+      fips,
+      threshold,
+      model = "Complete Case",
+      lower = rd_lower_pp_complete,
+      upper = rd_upper_pp_complete
+    ),
+
+  suppression_comparison |>
+    transmute(
+      fips,
+      threshold,
+      model = "Suppression Aware",
+      lower = rd_lower_pp_adjusted,
+      upper = rd_upper_pp_adjusted
+    )
+
+) |>
+  mutate(
+    evidence = case_when(
+      lower > 0 ~ "Credible Positive",
+      upper < 0 ~ "Credible Negative",
+      TRUE ~ "Uncertain"
+    )
+  ) |>
+  count(threshold, model, evidence) |>
+  group_by(threshold, model) |>
+  mutate(
+    percentage = 100 * n / sum(n)
+  ) |>
+  ungroup()
+
+print(evidence_comparison, width = Inf)
+```
+```{r}
+ggplot(
+  evidence_comparison,
+  aes(
+    x = model,
+    y = percentage,
+    fill = evidence
+  )
+) +
+  geom_col(width = 0.65) +
+  facet_wrap(~threshold) +
+  scale_fill_manual(
+    values = c(
+      "Credible Positive" = "indianred",
+      "Credible Negative" = "steelblue",
+      "Uncertain" = "grey75"
+    )
+  ) +
+  labs(
+    title = "Posterior Evidence Before and After Suppression Adjustment",
+    x = "Model",
+    y = "Percentage of Counties",
+    fill = "Posterior Evidence"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+## Interpretation
+The suppression-aware Bayesian model incorporated information from 7,168 previously excluded county-month observations, representing approximately 11.58% of the dataset. Suppressed observations were associated with substantially smaller monthly birth populations, suggesting that complete-case analysis may disproportionately exclude counties and periods with fewer births.
+
+The numerical posterior estimation was validated against the analytical Beta posterior for fully observed outcomes, producing an absolute difference of approximately 2 × 10⁻¹². Furthermore, increasing the grid resolution from 1,000 to 8,000 points resulted in negligible changes in the posterior estimates for the tested county-exposure group, supporting the numerical stability of the approximation.
+
+Tompkins County provided an important example of the consequences of outcome suppression. Of its 108 monthly observations, 103 contained suppressed preterm birth counts. Under the P90 heatwave definition, incorporating these observations reduced the estimated risk difference from 10.575 to 2.478 percentage points. The posterior probability of increased risk also decreased from 99.92% to 94.79%. This demonstrates that extreme estimates obtained from complete-case analysis can be sensitive to limited outcome availability.
+
+Across all 573 counties, the mean posterior risk difference changed from 0.0189 to −0.0053 percentage points under the P90 definition and from −0.0371 to −0.0665 percentage points under the P95 definition. The direction of the estimated association remained consistent for 89.4% and 87.4% of counties, respectively.
+
+Although incorporating suppressed outcomes changed several county-specific estimates and posterior evidence classifications, the overall distributions remained concentrated around zero. Approximately 91.4% of counties under P90 and 90.6% under P95 continued to have uncertain associations.
+
+Overall, the suppression-aware analysis demonstrates the importance of accounting for incomplete outcome information, particularly in counties with substantial suppression. Nevertheless, the model does not provide consistent evidence of increased preterm birth risk during heatwave-exposed months across the studied counties. These findings remain conditional on the assumed suppression mechanism and the specified Binomial likelihood.
+
+# 14. Final conclusion and limitations
+
+## 14.1. Summary of Findings
+
+This analysis investigated the association between monthly heatwave exposure and preterm birth probability across 573 U.S. counties from 2016 to 2024 using Bayesian Beta-Binomial conjugate modeling and a suppression-aware extension.
+
+The initial pooled model estimated an overall preterm birth probability of approximately 10.17% among fully observed records. Sensitivity analysis using four different Beta prior distributions demonstrated that the pooled posterior was largely unaffected by prior specification because of the substantial sample size.
+
+The model was subsequently extended to estimate county-specific preterm birth probabilities during heatwave-exposed and unexposed months using county- and calendar-month-specific historical temperature thresholds at the 90th and 95th percentiles.
+
+County-specific posterior risk differences exhibited considerable heterogeneity, with both positive and negative associations observed. Approximately 73.1% of counties demonstrated consistent association directions across the two heatwave definitions in the complete-case analysis. However, most county-specific credible intervals included zero.
+
+Further investigation revealed that counties with substantial outcome suppression could produce extreme and prior-sensitive estimates. Incorporating suppressed observations through an interval-based likelihood reduced the magnitude of several extreme estimates while preserving the general concentration of risk differences around zero.
+
+Taken together, these findings suggest that the unadjusted association between monthly heatwave exposure and preterm birth probability is not consistently positive across the studied counties. More flexible Bayesian regression models are necessary to investigate whether associations emerge after accounting for heatwave intensity, seasonality, temporal trends, and other relevant covariates.
+
+## 14.2 Limitations
+
+Outcome suppression: The suppression-aware model assumes that suppressed preterm birth counts fall between 1 and 9. The validity of this assumption and the interpretation of recorded zero counts must be confirmed using the original data documentation and preprocessing procedures.
+
+Binary heatwave exposure: Heatwave exposure was represented as a binary indicator, distinguishing months with at least one heatwave day from months without heatwave days. This approach does not capture differences in heatwave duration, frequency, or intensity.
+
+Potential confounding: The conjugate model does not explicitly adjust for seasonality, long-term temporal trends, maternal characteristics, socioeconomic conditions, or other environmental factors that may influence preterm birth risk.
+
+Independent county-level estimation: County-specific probabilities were estimated independently without hierarchical partial pooling. Consequently, counties with smaller birth populations may produce more uncertain and prior-sensitive estimates.
+
+Ecological nature of the data: Exposure and outcome information were aggregated at the county-month level. Individual maternal heat exposure and gestational exposure windows could not be identified, limiting individual-level interpretation and causal inference.
+
+Binomial assumptions: The model assumes a common preterm birth probability within each county-exposure group and conditional independence of birth outcomes. Unaccounted temporal dependence and extra-Binomial variation may affect posterior uncertainty.
+
+Geographic coverage: The analysis includes 573 counties rather than all U.S. counties, limiting the generalizability of the findings.
+
+Multiple county-level comparisons: Individual posterior credible intervals were used to classify associations. These classifications do not provide simultaneous uncertainty control across all counties and should be interpreted cautiously.
+
+## 14.3  Motivation for Bayesian Logistic Regression
+
+The Beta-Binomial conjugate analysis provides an interpretable baseline for estimating preterm birth probabilities and comparing heatwave-exposed and unexposed months. Its analytical tractability allows direct posterior estimation and systematic investigation of prior sensitivity.
+
+However, the binary exposure specification limits the ability to investigate dose-response relationships between the number of heatwave days and preterm birth probability. Furthermore, independent county-level estimation does not account for shared information across counties or potential confounding variables.
+
+A Bayesian logistic regression framework can extend this analysis by incorporating continuous heatwave exposure, county-specific effects, seasonal patterns, temporal trends, and additional covariates. A hierarchical specification can also facilitate partial pooling across counties, potentially improving estimation for counties with limited outcome information.
+
+Therefore, the conjugate and suppression-aware models serve as foundational analyses for the subsequent Bayesian logistic regression models.
