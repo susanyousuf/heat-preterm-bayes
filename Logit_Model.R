@@ -10,7 +10,32 @@ births_heat_county_month <- read_csv("data/processed/births_heat_county_month.cs
 View(births_heat_county_month)
 set.seed(2026)
 #_____________________
+
+  #  Likelihood: Y[i] ~ Binomial(n[i], p[i])
+  #     Y[i] = preterm births, n[i] = total births in county-month i
+  #
+  # Linear predictor:
+  # logit(p[i]) = alpha[county(i)] + beta * x[i] + gamma[month(i)] + delta[year(i)]
+  # x[i] = heatwave days (p90 or p95) in a month
+  #
+  # Priors:
+  #   alpha[c] ~ Normal(mu, sigma^2)        county baselines, partial pooling
+  #   mu       ~ Normal(0, 10^2)            vague; JAGS: dnorm(0, 0.01)
+  #   sigma    ~ Uniform(0, 1)              between-county SD (log-odds)
+  #   beta     ~ Normal(0.0049, 0.0018^2)   BMJ-informed, per heatwave day
+  #   gamma[m] ~ Normal(0, 1), gamma[1] = 0 
+  #   delta[t] ~ Normal(0, 1), delta[1] = 0 
+  #
+  # No conjugate prior exists for beta in a logit model, so the posterior is
+  # estimated by MCMC in JAGS 
+  # JAGS uses precision (1/variance) in dnorm, which is precision 
+
+#_________________
 #Lagged model
+#This means that the heatwave days in the current month [t] is the heatwave days number of the previous month [-t]
+#The mother giving birth in June, definitely experienced the heatwave of May
+#Used instead of the non lagged model because a heatwave may occur say on 20th June, but mother gives birth in june, which may be before or after 20th June, we do not know
+#Hence, lagged can help us more accurately assign exposure 
 model_data <-births_heat_county_month %>%
   arrange(fips, year, month)%>%
   group_by(fips)%>%
