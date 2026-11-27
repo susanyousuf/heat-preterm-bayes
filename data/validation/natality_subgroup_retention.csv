@@ -1,0 +1,6 @@
+group,n,retained,excluded,pct_retained,total_unmatched,already_excluded,eligible_lost,final_retained,final_pct_retained
+hispanic,62424,20179,42245,32.33,540,344,196,19983,32.01
+medicaid,62424,33246,29178,53.26,540,163,377,32869,52.65
+nh_black,62424,17627,44797,28.24,540,417,123,17504,28.04
+nh_white,62424,40026,22398,64.12,540,230,310,39716,63.62
+private,62424,35574,26850,56.99,540,217,323,35251,56.47
