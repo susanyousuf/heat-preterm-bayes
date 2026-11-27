@@ -5,8 +5,10 @@ library(R2jags)
 library(rjags)
 library(readr)
 library(dplyr)
+library(coda)
 births_heat_county_month <- read_csv("data/processed/births_heat_county_month.csv")
 View(births_heat_county_month)
+set.seed(2026)
 #_____________________
 #Lagged model
 model_data <-births_heat_county_month %>%
@@ -190,6 +192,7 @@ print( summerheat.out_90_vague, digits = 5)
 #___________________________________________
 set.seed(2026)
 #summer only
+#Check for may june july august sep
 model_data_summer <-births_heat_county_month %>%
   filter(preterm_suppr!= TRUE)%>% 
   filter(month %in% 5:9)%>%
@@ -222,7 +225,7 @@ model_data_summer <-births_heat_county_month %>%
     } 
     #month effects
     gamma[1]<-0
-    for(m in 2:12) {
+    for(m in 2:5) {
       gamma[m] ~dnorm(0,1)
     }
     #year effects, 2016 to 2024
@@ -281,6 +284,7 @@ model_data_summer <-births_heat_county_month %>%
 #___________________________________________________________________  
   #Lets center the expsoure to see if baseline log-odds at the average number of heatwave days rather than baseline log
   #odds when heat wave is 0
+
   summer_data_90_center <- list(
     preterm= model_data_summer$preterm,
     births    = model_data_summer$births,
@@ -304,7 +308,7 @@ model_data_summer <-births_heat_county_month %>%
     } 
     #month effects
     gamma[1]<-0
-    for(m in 2:12) {
+    for(m in 2:5) {
       gamma[m] ~dnorm(0,1)
     }
     #year effects, 2016 to 2024
@@ -346,8 +350,8 @@ model_data_summer <-births_heat_county_month %>%
   #Running Diagnostics
   summerheat.out_90.mcmc_center <- as.mcmc(summerheat.out_90_center)
   para_2 <- summerheat.out_90.mcmc_center[,c("beta", "mu", "sigma")]
-  
-  library(coda)
+  #Results:
+  #
   #Gelman Diagnostics 
   gelman.diag(para_2)
   gelman.plot(para_2)
@@ -360,5 +364,77 @@ model_data_summer <-births_heat_county_month %>%
   #beta is mixing slowly, may or may not be an issue
   traceplot(para_2)
   
-  #ALL disgnostics passed, although beta is mixing slowly but that shouldn't be a problem
+  #Diagnostics passed, although beta is mixing slowly but that shouldn't be a problem
+  #______________________________________________________
+  
+  #In order to model the effect of suppressed births, using JAGS, we assume their hidden preterm counts come from the same
+  # binomial model as the observed counts, 
+  # JAGS treats each hidden count as an unknown and samples it every iteration, only
+  # from 0-9, based on that row's births, county, month, year and heat
+  #WONDER data suppresses pre term counts less than 10, so we can assume actual counts are between 0 and 9
+  #This is a sensitivity check to test whether excluding suppressed rows was driving our results
+ 
+  
+  ##Suppressed cells-censored data check with dinterval
+  cenc.county <-births_heat_county_month %>%
+    filter(month %in% 5:9)%>%
+    mutate(county_id = as.integer(factor(fips)),
+           month_id = month-4,
+           cens = ifelse(preterm_suppr,0, 1))
+  
+  cenc.county_90 <- list(
+    preterm =  cenc.county$preterm,
+    cens = cenc.county$cens,
+    births    = cenc.county$births,
+    county_id = cenc.county$county_id,
+    month_id = cenc.county$month_id,
+    year_id = cenc.county$year-2015,
+    heatwave_days_p90 = cenc.county$heatwave_days_p90- mean(cenc.county$heatwave_days_p90), #centering at mean
+    N = nrow(cenc.county),
+    J = n_distinct(cenc.county$county_id))
+  
+  
+cenc.summer_90 <- function(){
+    for(i in 1:N)
+    {preterm[i] ~ dbin (p[i], births[i])
+      cens[i] ~ dinterval(preterm[i], 9.9)
+      logit(p[i]) <- alpha[county_id[i]] + beta * heatwave_days_p90[i]+ gamma[month_id[i]]+delta[year_id[i]]
+    }
+    for(j in 1:J) {
+      alpha[j]~ dnorm(mu,tau)
+    } 
+   
+    gamma[1]<-0
+    for(m in 2:5) {
+      gamma[m] ~dnorm(0,1)
+    }
+  
+    delta[1] <- 0
+    for (t in 2:9) {
+      delta[t] ~ dnorm(0, 1)
+    }
+    mu ~ dnorm(0, 0.01)
+    sigma ~ dunif(0,1)
+    tau <- pow(sigma, -2)
+
+    beta ~ dnorm(0.0049, 1/pow(0.0018,2))
+  }
+cenc.summer_90.params <- c("beta","gamma","delta", "mu", "sigma")   # parameters to monitor
+
+# Suppressed preterm counts (known to be 0-9) need a valid starting value for the sampler.
+# Start at 5 (inside 0-9) and cannot be above that row's total births 
+
+cenc.summer_inits <- function()
+  {list (preterm = ifelse(cenc.county$preterm_suppr, 
+         pmin(5,cenc.county$births),
+         NA))}
+#Putting NA for the observed rows because they do not need a starting value, the observed birth rate can be seen from the data
+cenc.summer_90.out <- jags(data =   cenc.county_90 , inits = cenc.summer_inits, parameters.to.save =  cenc.summer_90.params,
+                                   n.iter = 10000, n.burnin = 5000, n.thin = 1,  
+                                   model.file=  cenc.summer_90)
+  print(cenc.summer_90.out, digits = 5)
+  
+  #Results:beta = 0.00057/day (95% CrI 0.00004-0.00107); full summer month OR = 1.017 (1.001-1.033), +1.7% odds of preterm birth.
+  # Slightly smaller than when suppressed rows were dropped (OR 1.019), so exclusion mildly inflated the effect
+  # mu fell from -2.170 to -2.217 (~10.2% to ~9.8% baseline) as low-count months were included; deviance = Inf is expected with dinterval (DIC not usable).
   
