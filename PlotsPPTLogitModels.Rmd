@@ -1,0 +1,166 @@
+---
+title: "Plots for PPT"
+author: "Rushika"
+date: "2026-12-01"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+#All results
+```{r}
+# Full-year, current month
+heat.out_90       <- readRDS("results/heat_out_90.rds")
+heat.out_95       <- readRDS("results/heat_out_95.rds")
+heat.out_90_vague <- readRDS("results/heat.out_90_vague.rds")
+
+# Full-year, lagged
+heat.out_90_lag   <- readRDS("results/heat.out_90_lag.rds")
+heat.out_95_lag   <- readRDS("results/heat.out_95_lag.rds")
+
+# Summer-only
+summerheat.out_90        <- readRDS("results/summerheat.out_90.rds")
+summerheat.out_90_center <- readRDS("results/summerheat.out_90_center.rds")
+summerheat.out_95 <- readRDS("results/summerheat.out_95.rds")
+summerheat.out_95_center <-  readRDS("results/summerheat.out_95_center.rds")
+
+# Censored (suppressed counts)
+cenc.summer_90.out <- readRDS("results/cenc.summer_90.out.rds")
+
+```
+
+## R Markdown
+
+```{r }
+
+library(ggplot2)
+library(dplyr)
+
+grid <- function(lo, hi, n = 1000) seq(lo, hi, length.out = n)
+
+priors <- bind_rows(
+  tibble(param = " β ~ N(0.0049, 0.0018^2)\nHeat effect per heatwave day (BMJ)",
+         x = grid(-0.002, 0.012), dens = dnorm(x, 0.0049, 0.0018)),
+  tibble(param = "γ, δ  ~ N(0, 1)\nMonth and year effects (log-odds)",
+         x = grid(-4, 4), dens = dnorm(x, 0, 1)),
+   tibble(param = "α~N(μ,σ²)\n μ ~ N(0, 10^2)\nAverage county baseline (log-odds)",
+         x = grid(-30, 30), dens = dnorm(x, 0, 10)),
+  tibble(param = "σ ~ Uniform(0, 1)\nSpread of county baselines (SD)",
+         x = grid(-0.2, 1.2), dens = dunif(x, 0, 1))
+)
+
+p_priors <- ggplot(priors, aes(x, dens)) +
+  geom_area(fill = "#2a78d6", alpha = 0.25) +
+  geom_line(color = "#2a78d6", linewidth = 0.9) +
+  facet_wrap(~ param, scales = "free", ncol = 2) +
+  labs(x = NULL, y = "Prior density") +
+  theme_minimal(base_size = 14) +
+  theme(strip.text = element_text(hjust = 0))+
+  theme(panel.background = element_rect(fill ="grey"))
+
+p_priors
+ggsave("results/priors.png", p_priors, width = 10, height = 6, dpi = 300)
+```
+
+## Including Plots
+
+1. Full Year Association Between Heatwave Days and Pre-Term Births (p90 and p95): 
+```{r}
+results_full <- bind_rows(
+  tibble(model="p90 with informed prior", beta = heat.out_90$BUGSoutput$sims.list$beta),
+  tibble(model="p95 with informed prior", beta = heat.out_95$BUGSoutput$sims.list$beta),
+  tibble(model="p90 with vague prior", beta = heat.out_90_vague$BUGSoutput$sims.list$beta)
+)
+
+results_full_p <- ggplot(results_full, aes(x= beta, colour = model,fill = model))+
+  geom_density(alpha = 0.3, linewidth = 0.9) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "blue") +
+  labs(x = "beta (change in log-odds per heatwave day)", y = "Posterior density",
+       color = NULL, fill = NULL) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "top")
+
+results_full_p
+ggsave("results/fullyear_posteriors.png", width = 9, height = 5, dpi = 300)
+  
+```
+2.Full Year Association Between Heatwave Days and Pre-Term Births (p90 and p95) with lag:
+
+```{r}
+results_full_lag <- bind_rows(
+  tibble(model="Lagged p90", beta = heat.out_90_lag$BUGSoutput$sims.list$beta),
+  tibble(model="Lagged p95", beta = heat.out_95_lag$BUGSoutput$sims.list$beta))
+
+results_full_p <- ggplot(results_full_lag, aes(x= beta, colour = model,fill = model))+
+  geom_density(alpha = 0.3, linewidth = 0.9) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "blue") +
+  labs(x = "beta (change in log-odds per heatwave day)", y = "Posterior density",
+       color = NULL, fill = NULL) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "top")
+results_full_lag
+ggsave("results/Lagged_posteriors.png", width = 9, height = 5, dpi = 300)
+  
+```
+
+3.Summer Months (May, June, July, August and September) Association Between Heatwave Days and Pre-Term Births (p90 and p95)
+90th
+```{r}
+results_summer<- bind_rows(
+  tibble(model="Summer Model 90th", beta = summerheat.out_90$BUGSoutput$sims.list$beta),
+  tibble(model="Summer Model p90th Centered", beta = summerheat.out_90_center$BUGSoutput$sims.list$beta))
+
+results_summer_p <- ggplot(results_summer, aes(x= beta, colour = model,fill = model))+
+  geom_density(alpha = 0.3, linewidth = 0.9) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "blue") +
+  labs(x = "beta (change in log-odds per heatwave day)", y = "Posterior density",
+       color = NULL, fill = NULL) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "top")
+
+results_summer_p
+
+ggsave("results/results_summer.png", width = 9, height = 5, dpi = 300)
+  
+```
+
+3. Summer 95th
+```{r}
+results_summer_95<- bind_rows(
+  tibble(model="Summer Model 95th", beta = summerheat.out_95$BUGSoutput$sims.list$beta),
+  tibble(model="Summer Model p95th Centered", beta = summerheat.out_95_center$BUGSoutput$sims.list$beta))
+
+results_summer_p_95 <- ggplot(results_summer_95, aes(x= beta, colour = model,fill = model))+
+  geom_density(alpha = 0.3, linewidth = 0.9) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "blue") +
+  labs(x = "beta (change in log-odds per heatwave day)", y = "Posterior density",
+       color = NULL, fill = NULL) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "top")
+
+results_summer_p_95
+
+ggsave("results/results_summer_95.png", width = 9, height = 5, dpi = 300)
+  
+```
+4. Suppressed rows
+
+
+```{r}
+results_summer_censor <- bind_rows(
+  tibble(model="Summer Model with Suppressed Rows", beta = summerheat.out_95_center$BUGSoutput$sims.list$beta))
+
+results_summer_supp <- ggplot(results_summer_censor, aes(x= beta, colour = model,fill = model))+
+  geom_density(alpha = 0.3, linewidth = 0.9) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "blue") +
+  labs(x = "beta (change in log-odds per heatwave day)", y = "Posterior density",
+       color = NULL, fill = NULL) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "top")
+
+results_summer_supp
+
+ggsave("results/results_summer_supp.png", width = 9, height = 5, dpi = 300)
+  
+```
