@@ -1,0 +1,15 @@
+model,analysis,specification,min_ESS,max_Rhat,n_flagged
+payer_p90_beta_binomial_collapsed,Insurance payer,"P90, all months",411.4771117336233,1.0168990102131248,9
+payer_p90_current_matched_beta_binomial_collapsed,Insurance payer,"P90, matched current month",336.21903329759493,1.0112601400901184,7
+payer_p90_current_matched_prior010_beta_binomial_collapsed,Insurance payer,"P90, narrower prior",311.56769010670916,1.0109998670365814,9
+payer_p90_lag_beta_binomial_collapsed,Insurance payer,"P90, previous month",292.4712924967474,1.0108533168143532,16
+payer_p90_summer_beta_binomial_collapsed,Insurance payer,"P90, summer",483.28981336991393,1.0063965532732184,0
+payer_p95_beta_binomial_collapsed,Insurance payer,"P95, all months",373.4976463894685,1.0055878747528957,3
+payer_p95_summer_beta_binomial_collapsed,Insurance payer,"P95, summer",387.52262740172654,1.0104465610703668,3
+race_p90_beta_binomial_long,Race/ethnicity,"P90, all months",595.152102087977,1.005527941515663,0
+race_p90_current_matched_beta_binomial_collapsed,Race/ethnicity,"P90, matched current month",296.89896154691513,1.0059704266557088,10
+race_p90_current_matched_prior010_beta_binomial_collapsed,Race/ethnicity,"P90, narrower prior",335.5290430742194,1.0051071365849618,11
+race_p90_lag_beta_binomial_collapsed,Race/ethnicity,"P90, previous month",337.2635567344502,1.0104823029428631,7
+race_p90_summer_beta_binomial_collapsed,Race/ethnicity,"P90, summer",496.7052944706337,1.0092639311684015,0
+race_p95_beta_binomial_long,Race/ethnicity,"P95, all months",609.4309411393026,1.0104592375693364,1
+race_p95_summer_beta_binomial_collapsed,Race/ethnicity,"P95, summer",534.5683532559867,1.014559156564114,1

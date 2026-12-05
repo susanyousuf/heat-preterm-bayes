@@ -1,0 +1,50 @@
+model,group,n_draws,n_at_or_above,posterior_predictive_p
+race_p90_beta_binomial_long,Hispanic,300,0,0
+race_p90_beta_binomial_long,NH Black,300,0,0
+race_p90_beta_binomial_long,NH White,300,300,1
+race_p90_beta_binomial_long,Overall,300,0,0
+race_p95_beta_binomial_long,Hispanic,300,0,0
+race_p95_beta_binomial_long,NH Black,300,0,0
+race_p95_beta_binomial_long,NH White,300,300,1
+race_p95_beta_binomial_long,Overall,300,0,0
+race_p90_summer_beta_binomial_collapsed,Hispanic,300,0,0
+race_p90_summer_beta_binomial_collapsed,NH Black,300,0,0
+race_p90_summer_beta_binomial_collapsed,NH White,300,298,0.9933333333333333
+race_p90_summer_beta_binomial_collapsed,Overall,300,0,0
+race_p95_summer_beta_binomial_collapsed,Hispanic,300,0,0
+race_p95_summer_beta_binomial_collapsed,NH Black,300,0,0
+race_p95_summer_beta_binomial_collapsed,NH White,300,298,0.9933333333333333
+race_p95_summer_beta_binomial_collapsed,Overall,300,0,0
+payer_p90_beta_binomial_collapsed,Medicaid,300,0,0
+payer_p90_beta_binomial_collapsed,Overall,300,0,0
+payer_p90_beta_binomial_collapsed,Private,300,0,0
+payer_p95_beta_binomial_collapsed,Medicaid,300,0,0
+payer_p95_beta_binomial_collapsed,Overall,300,0,0
+payer_p95_beta_binomial_collapsed,Private,300,0,0
+payer_p90_summer_beta_binomial_collapsed,Medicaid,300,1,0.0033333333333333335
+payer_p90_summer_beta_binomial_collapsed,Overall,300,0,0
+payer_p90_summer_beta_binomial_collapsed,Private,300,10,0.03333333333333333
+payer_p95_summer_beta_binomial_collapsed,Medicaid,300,1,0.0033333333333333335
+payer_p95_summer_beta_binomial_collapsed,Overall,300,0,0
+payer_p95_summer_beta_binomial_collapsed,Private,300,17,0.056666666666666664
+race_p90_current_matched_beta_binomial_collapsed,Hispanic,300,0,0
+race_p90_current_matched_beta_binomial_collapsed,NH Black,300,0,0
+race_p90_current_matched_beta_binomial_collapsed,NH White,300,300,1
+race_p90_current_matched_beta_binomial_collapsed,Overall,300,0,0
+race_p90_lag_beta_binomial_collapsed,Hispanic,300,0,0
+race_p90_lag_beta_binomial_collapsed,NH Black,300,0,0
+race_p90_lag_beta_binomial_collapsed,NH White,300,300,1
+race_p90_lag_beta_binomial_collapsed,Overall,300,0,0
+payer_p90_current_matched_beta_binomial_collapsed,Medicaid,300,0,0
+payer_p90_current_matched_beta_binomial_collapsed,Overall,300,0,0
+payer_p90_current_matched_beta_binomial_collapsed,Private,300,0,0
+payer_p90_lag_beta_binomial_collapsed,Medicaid,300,0,0
+payer_p90_lag_beta_binomial_collapsed,Overall,300,0,0
+payer_p90_lag_beta_binomial_collapsed,Private,300,0,0
+race_p90_current_matched_prior010_beta_binomial_collapsed,Hispanic,300,0,0
+race_p90_current_matched_prior010_beta_binomial_collapsed,NH Black,300,0,0
+race_p90_current_matched_prior010_beta_binomial_collapsed,NH White,300,300,1
+race_p90_current_matched_prior010_beta_binomial_collapsed,Overall,300,0,0
+payer_p90_current_matched_prior010_beta_binomial_collapsed,Medicaid,300,0,0
+payer_p90_current_matched_prior010_beta_binomial_collapsed,Overall,300,0,0
+payer_p90_current_matched_prior010_beta_binomial_collapsed,Private,300,0,0

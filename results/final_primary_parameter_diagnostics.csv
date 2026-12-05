@@ -1,0 +1,7 @@
+parameter_type,metric,value,label
+beta,Minimum ESS,3176.673722296572,3177
+beta,Maximum point R-hat,1.0036937512808055,1.0037
+phi,Minimum ESS,777.3028612299187,777
+phi,Maximum point R-hat,1.0058283622859132,1.0058
+rho,Minimum ESS,781.8201716257981,782
+rho,Maximum point R-hat,1.006106615428563,1.0061
