@@ -1,0 +1,15 @@
+model,type,likelihood,exposure,n,counties,births,beta_sd,months,heat_center,n_chains,saved_draws_per_chain
+race_p90_beta_binomial_long,race,beta_binomial,heatwave_days_p90,77115,573,19390460,0.25,"1,2,3,4,5,6,7,8,9,10,11,12",3.0880114115281665,3,15000
+race_p95_beta_binomial_long,race,beta_binomial,heatwave_days_p95,77115,573,19390460,0.25,"1,2,3,4,5,6,7,8,9,10,11,12",1.519613564157471,3,15000
+race_p90_summer_beta_binomial_collapsed,race,beta_binomial,heatwave_days_p90,32845,573,8440124,0.25,"5,6,7,8,9",3.0829349977165244,3,2000
+race_p95_summer_beta_binomial_collapsed,race,beta_binomial,heatwave_days_p95,32845,573,8440124,0.25,"5,6,7,8,9",1.535210838788233,3,2000
+payer_p90_beta_binomial_collapsed,payer,beta_binomial,heatwave_days_p90,68044,573,20874426,0.25,"1,2,3,4,5,6,7,8,9,10,11,12",3.073173240844213,3,2000
+payer_p95_beta_binomial_collapsed,payer,beta_binomial,heatwave_days_p95,68044,573,20874426,0.25,"1,2,3,4,5,6,7,8,9,10,11,12",1.516268884839242,3,2000
+payer_p90_summer_beta_binomial_collapsed,payer,beta_binomial,heatwave_days_p90,28861,573,9047004,0.25,"5,6,7,8,9",3.081390111222719,3,2000
+payer_p95_summer_beta_binomial_collapsed,payer,beta_binomial,heatwave_days_p95,28861,573,9047004,0.25,"5,6,7,8,9",1.5387200720695746,3,2000
+race_p90_current_matched_beta_binomial_collapsed,race,beta_binomial,heatwave_days_p90,76403,573,19203864,0.25,"1,2,3,4,5,6,7,8,9,10,11,12",3.1081502035261326,3,2000
+race_p90_lag_beta_binomial_collapsed,race,beta_binomial,lag_p90,76403,573,19203864,0.25,"1,2,3,4,5,6,7,8,9,10,11,12",3.0854416711385877,3,2000
+payer_p90_current_matched_beta_binomial_collapsed,payer,beta_binomial,heatwave_days_p90,67418,573,20677199,0.25,"1,2,3,4,5,6,7,8,9,10,11,12",3.093550683793625,3,2000
+payer_p90_lag_beta_binomial_collapsed,payer,beta_binomial,lag_p90,67418,573,20677199,0.25,"1,2,3,4,5,6,7,8,9,10,11,12",3.094114331484246,3,2000
+race_p90_current_matched_prior010_beta_binomial_collapsed,race,beta_binomial,heatwave_days_p90,76403,573,19203864,0.1,"1,2,3,4,5,6,7,8,9,10,11,12",3.1081502035261326,3,2000
+payer_p90_current_matched_prior010_beta_binomial_collapsed,payer,beta_binomial,heatwave_days_p90,67418,573,20677199,0.1,"1,2,3,4,5,6,7,8,9,10,11,12",3.093550683793625,3,2000
